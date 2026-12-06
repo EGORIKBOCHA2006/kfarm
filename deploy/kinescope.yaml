@@ -1,0 +1,14 @@
+services:
+  connector:
+    environment:
+      KINESCOPE_OWNER: "${KINESCOPE_OWNER:?Set the KFARM account username}"
+      KINESCOPE_PROJECT: "${KINESCOPE_PROJECT:?Set the authorized Kinescope project UUID}"
+      KINESCOPE_TOKEN_FILE: /run/kfarm-kinescope/token
+      KINESCOPE_ID_MAP: /run/kfarm-kinescope/ids.json
+    volumes:
+      - type: bind
+        source: "${KINESCOPE_FILES:?Set the absolute path to the secret directory}"
+        target: /run/kfarm-kinescope
+        read_only: true
+        bind:
+          create_host_path: false

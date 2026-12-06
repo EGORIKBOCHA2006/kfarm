@@ -1,0 +1,40 @@
+services:
+  connector:
+    build:
+      context: ..
+    command: ["uvicorn", "kfarm.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--proxy-headers", "--forwarded-allow-ips", "172.29.155.2"]
+    environment:
+      PUBLIC_ORIGIN: "https://${KFARM_DOMAIN:?Set KFARM_DOMAIN}"
+      CATALOG_ORIGIN: "${CATALOG_ORIGIN:?Set CATALOG_ORIGIN}"
+      DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL}"
+      AMQP_URL: "${AMQP_URL:?Set AMQP_URL}"
+      AMQP_CA: "${AMQP_CA:-}"
+      SSH_NETWORKS: "${SSH_NETWORKS:-}"
+      GLOBAL_RPS: "${GLOBAL_RPS:-25}"
+      KFARM_OPEN_REGISTRATION: "${KFARM_OPEN_REGISTRATION:-0}"
+    networks:
+      edge:
+        ipv4_address: "172.29.155.3"
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2
+    environment:
+      KFARM_DOMAIN: "${KFARM_DOMAIN:?Set KFARM_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks:
+      edge:
+        ipv4_address: "172.29.155.2"
+    restart: unless-stopped
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.155.0/29
+volumes:
+  certificates:

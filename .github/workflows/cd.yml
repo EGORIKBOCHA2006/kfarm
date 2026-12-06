@@ -1,0 +1,20 @@
+name: Развёртывание KFARM
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kfarm-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: [self-hosted, linux, kfarm-production]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Обновить сервисы
+        run: |
+          set -eu
+          docker compose --env-file /etc/kfarm/production.env \
+            -f deploy/production.yaml -f deploy/kinescope-public.yaml up -d --build

@@ -1,0 +1,148 @@
+---
+- name: Установить агент KFARM
+  hosts: target
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Установить зависимости системного Python
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-venv
+          - ca-certificates
+          - ffmpeg
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Создать системную учётную запись агента
+      ansible.builtin.user:
+        name: kfarm
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Проверить существующий каталог загрузок
+      ansible.builtin.stat:
+        path: "{{ kfarm_storage_path }}"
+        follow: false
+      register: storage
+
+    - name: Создать стандартный каталог на новой ВМ
+      ansible.builtin.file:
+        path: /srv/kfarm
+        state: directory
+        owner: kfarm
+        group: kfarm
+        mode: "0750"
+      when: kfarm_storage_path == '/srv/kfarm' and not storage.stat.exists
+
+    - name: Проверить каталог после подготовки
+      ansible.builtin.stat:
+        path: "{{ kfarm_storage_path }}"
+        follow: false
+      register: storage
+
+    - name: Проверить владение и тип каталога
+      ansible.builtin.assert:
+        that:
+          - storage.stat.exists
+          - storage.stat.isdir | default(false)
+          - not (storage.stat.islnk | default(true))
+          - storage.stat.pw_name | default('') == 'kfarm'
+          - storage.stat.mode in ['0700', '0750']
+
+    - name: Создать каталоги приложения
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: kfarm
+        mode: "0750"
+      loop:
+        - /opt/kfarm
+        - /etc/kfarm
+
+    - name: Скопировать агент и зависимости
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: kfarm
+        mode: "0640"
+        directory_mode: "0750"
+      loop:
+        - {src: "{{ kfarm_src }}/", dest: /opt/kfarm/kfarm}
+        - {src: "{{ playbook_dir }}/../requirements-agent.txt", dest: /opt/kfarm/requirements.txt}
+      notify: Перезапустить агент
+
+    - name: Установить зависимости в venv
+      ansible.builtin.pip:
+        requirements: /opt/kfarm/requirements.txt
+        virtualenv: /opt/kfarm/venv
+        virtualenv_command: python3 -m venv
+        umask: "0022"
+      notify: Перезапустить агент
+
+    - name: Записать конфигурацию агента
+      ansible.builtin.copy:
+        dest: /etc/kfarm/agent.json
+        owner: root
+        group: kfarm
+        mode: "0640"
+        content: "{{ {'worker_id': kfarm_worker_id, 'token': kfarm_worker_token, 'public': kfarm_origin, 'catalog': kfarm_catalog_origin, 'storage': kfarm_storage_path, 'threads': kfarm_threads} | to_json }}"
+      no_log: true
+      notify: Перезапустить агент
+
+    - name: Установить ограниченный сервис systemd
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/kfarm-agent.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=KFARM agent
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          User=kfarm
+          Group=kfarm
+          WorkingDirectory=/opt/kfarm
+          Environment=KFARM_AGENT_CONFIG=/etc/kfarm/agent.json
+          Environment=PYTHONDONTWRITEBYTECODE=1
+          ExecStart=/opt/kfarm/venv/bin/python -m kfarm.agent
+          Restart=on-failure
+          RestartSec=3
+          UMask=0027
+          NoNewPrivileges=yes
+          PrivateTmp=yes
+          PrivateDevices=yes
+          ProtectHome=yes
+          ProtectSystem=strict
+          ReadWritePaths={{ kfarm_storage_path }}
+          ProtectKernelTunables=yes
+          ProtectKernelModules=yes
+          ProtectControlGroups=yes
+          RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+          RestrictSUIDSGID=yes
+          CapabilityBoundingSet=
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Перезапустить агент
+
+    - name: Включить агент при загрузке ВМ
+      ansible.builtin.systemd_service:
+        name: kfarm-agent
+        state: started
+        enabled: true
+        daemon_reload: true
+
+  handlers:
+    - name: Перезапустить агент
+      ansible.builtin.systemd_service:
+        name: kfarm-agent
+        state: restarted
+        daemon_reload: true

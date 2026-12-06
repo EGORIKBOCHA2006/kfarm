@@ -1,0 +1,55 @@
+name: Проверки KFARM
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: kfarm
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U kfarm"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      rabbit:
+        image: rabbitmq:4.3
+        env:
+          RABBITMQ_DEFAULT_USER: kfarm
+          RABBITMQ_DEFAULT_PASS: ${{ github.run_id }}-${{ github.run_attempt }}-local-test
+        ports: [5672:5672]
+        options: >-
+          --health-cmd "bash -ec 'exec 3<>/dev/tcp/127.0.0.1/5672'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      KFARM_LAB: 1
+      KFARM_TEST_INTEGRATION: 1
+      KFARM_TEST_SYSTEM: 1
+      GLOBAL_RPS: 250
+      PUBLIC_ORIGIN: http://127.0.0.1:58122
+      CATALOG_ORIGIN: http://127.0.0.1:58123
+      DATABASE_URL: postgresql://kfarm@127.0.0.1:5432/kfarm
+      AMQP_URL: amqp://kfarm:${{ github.run_id }}-${{ github.run_attempt }}-local-test@127.0.0.1:5672/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt 'ansible-core==2.19.11'
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - run: python -m pytest -q -s
+      - run: ansible-playbook -i 'target,' deploy/agent.yml --syntax-check
+      - run: node --check kfarm/static/app.js

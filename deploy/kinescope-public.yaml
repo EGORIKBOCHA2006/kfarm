@@ -1,0 +1,7 @@
+services:
+  connector:
+    environment:
+      KINESCOPE_OWNER: "${KINESCOPE_OWNER:?Set the KFARM username}"
+      KFARM_PUBLIC_NUMERIC: "1"
+      KFARM_PUBLIC_ID_SCOPE: "${KFARM_PUBLIC_ID_SCOPE:-}"
+      KFARM_PUBLIC_HLS: "${KFARM_PUBLIC_HLS:-0}"

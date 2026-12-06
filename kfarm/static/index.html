@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142520">
+  <title>KFARM — управление загрузками</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <section id="login-screen" class="login">
+    <div class="login-card">
+      <div class="brand"><span class="mark" aria-hidden="true">K</span><strong>KFARM</strong></div>
+      <h1 id="login-title">Вход в кабинет</h1>
+      <form id="login-form">
+        <label>Логин<input name="username" autocomplete="username" required maxlength="80"></label>
+        <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <button class="primary" type="submit">Войти</button>
+        <button id="register-toggle" type="button" hidden>Создать аккаунт</button>
+      </form>
+      <p class="feedback" id="login-error" role="alert"></p>
+    </div>
+  </section>
+  <div id="shell" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="mark" aria-hidden="true">K</span><strong>KFARM</strong></div>
+      <nav aria-label="Основное меню">
+        <button data-tab="overview"><span aria-hidden="true">◫</span>Обзор</button>
+        <button data-tab="jobs"><span aria-hidden="true">▤</span>Задания</button>
+        <button data-tab="videos">Видео</button>
+        <button data-tab="workers"><span aria-hidden="true">▣</span>Серверы</button>
+        <button data-tab="audit"><span aria-hidden="true">≡</span>Аудит</button>
+      </nav>
+      <div class="identity"><span id="avatar" class="avatar" aria-hidden="true"></span><div><strong id="account-name"></strong><small id="account-role"></small></div><button id="logout" type="button" aria-label="Выйти">↪</button></div>
+    </aside>
+    <main>
+      <header class="topbar"><span id="breadcrumb">Личный кабинет</span><span class="live" id="connection"><i></i>Данные актуальны</span></header>
+      <div class="content">
+        <div class="page-head"><div><h1 id="page-title"></h1><p id="page-description"></p></div><div id="actions" class="actions"></div></div>
+        <p id="feedback" class="feedback" role="status"></p>
+        <div id="view"></div>
+      </div>
+    </main>
+  </div>
+  <dialog id="dialog">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button id="close" class="quiet" type="button" aria-label="Закрыть">×</button></div>
+    <p id="dialog-error" class="feedback" role="alert"></p>
+    <div id="dialog-body"></div>
+  </dialog>
+</body>
+</html>
