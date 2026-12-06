@@ -104,7 +104,7 @@ def test_running_agents_faults_and_resume(rig):
         auth = headers(client.post("/api/login", json={"username": username, "password": password}).json()["token"])
         ids = [wid for wid, _ in agents]
         first = node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(agents[0][1]))
-        eventually(lambda: sum(x["online"] for x in client.get("/api/workers", headers=auth).json()) == 1)
+        eventually(lambda: sum(x["online"] for x in client.get("/api/workers", headers=auth).json() if x["id"] in ids) == 1)
         jid = create(client, auth, ids, "[1,75]", block_size=8, retries=4, timeout=6)
         eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["active_threads"] > 0)
         first_completed = eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["checked"] > 0)
@@ -125,7 +125,7 @@ def test_running_agents_faults_and_resume(rig):
             return any(row["operation"] == "lease" and row["block_id"] in expired and row["worker_id"] != ids[0] for row in rows)
         eventually(failed_over, seconds=35)
         node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(agents[0][1]))
-        eventually(lambda: all(x["online"] for x in client.get("/api/workers", headers=auth).json()))
+        eventually(lambda: {x["id"] for x in client.get("/api/workers", headers=auth).json() if x["online"]} >= set(ids))
         eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["state"] == "completed", seconds=90)
         job = client.get(f"/api/jobs/{jid}", headers=auth).json()
         rows = client.get(f"/api/jobs/{jid}/items", headers=auth).json()
@@ -158,7 +158,7 @@ def test_at_least_100_simultaneous_catalog_requests(rig):
         node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(config))
     with httpx.Client(base_url=public, timeout=15, trust_env=False) as client:
         auth = headers(client.post("/api/login", json={"username": username, "password": password}).json()["token"])
-        eventually(lambda: sum(x["online"] for x in client.get("/api/workers", headers=auth).json()) == 3)
+        eventually(lambda: {x["id"] for x in client.get("/api/workers", headers=auth).json() if x["online"]} >= {wid for wid, _ in agents})
         start = time.monotonic()
         jid = create(client, auth, [wid for wid, _ in agents], "[10000,10119]", scan_rps=250, timeout=28)
         result = eventually(lambda: (job if (job := client.get(f"/api/jobs/{jid}", headers=auth).json())["state"] == "completed"

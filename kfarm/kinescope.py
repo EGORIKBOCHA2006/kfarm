@@ -16,7 +16,8 @@ API = "https://api.kinescope.io"
 
 
 class Kinescope:
-    def __init__(self, token_path, mapping_path, project):
+    def __init__(self, owner, token_path, mapping_path, project):
+        self.owner = owner
         self.project = str(UUID(project))
         self.token = Path(token_path).read_text().strip()
         if not re.fullmatch(r"[A-Za-z0-9._-]{8,512}", self.token):
