@@ -536,10 +536,27 @@ def worker_view(db, worker):
             "active": active, "errors": errors}
 
 
-@app.get("/api/workers")
-def workers(account=Depends(user)):
+@app.get("/api/users")
+def accounts(account=Depends(administrator)):
     with connect() as db:
-        records = db.execute("SELECT * FROM workers WHERE (owner=%s OR %s) ORDER BY name", [account["id"], account["role"] == "administrator"]).fetchall()
+        return db.execute("""SELECT u.id, u.username, r.role FROM users u
+                             JOIN user_roles r ON r.user_id=u.id ORDER BY u.username""").fetchall()
+
+
+def collection_owner(owner_id, account):
+    if account["role"] == "administrator":
+        return owner_id
+    if owner_id is not None and owner_id != account["id"]:
+        raise HTTPException(403, "Доступен только ваш кабинет")
+    return account["id"]
+
+
+@app.get("/api/workers")
+def workers(owner_id: UUID | None = None, account=Depends(user)):
+    owner = collection_owner(owner_id, account)
+    with connect() as db:
+        records = db.execute("""SELECT * FROM workers WHERE (%s::uuid IS NULL OR owner=%s)
+                                ORDER BY name, id""", [owner, owner]).fetchall()
         return [{**worker_view(db, worker), "owned": worker["owner"] == account["id"]} for worker in records]
 
 
@@ -574,8 +591,22 @@ def patch_worker(worker_id: UUID, data: WorkerSettings, account=Depends(operator
     return {"ok": True}
 
 
+def require_available_ssh_target(db, host, port, worker_id):
+    existing = db.execute("""SELECT 1 FROM workers WHERE host=%s AND ssh_port=%s AND id<>%s
+                             AND provision_state IN ('configuring', 'configured') LIMIT 1""",
+                          [host, port, worker_id]).fetchone()
+    if existing:
+        raise HTTPException(409, "Этот SSH-адрес уже используется")
+    allowed = db.execute("""INSERT INTO rate_clock(key,next_at) VALUES (%s,now()+interval '30 seconds')
+                            ON CONFLICT(key) DO UPDATE SET next_at=EXCLUDED.next_at
+                            WHERE rate_clock.next_at<=now() RETURNING key""",
+                         ["provision:" + digest(f"{host}:{port}")]).fetchone()
+    if not allowed:
+        raise HTTPException(429, "Подождите 30 секунд перед повторным подключением")
+
+
 @app.post("/api/workers", status_code=202)
-def add_worker(data: WorkerProvision, tasks: BackgroundTasks, account=Depends(administrator)):
+def add_worker(data: WorkerProvision, tasks: BackgroundTasks, account=Depends(operator)):
     if not data.name.strip():
         raise HTTPException(422, "Укажите имя ВМ")
     try:
@@ -586,6 +617,8 @@ def add_worker(data: WorkerProvision, tasks: BackgroundTasks, account=Depends(ad
     wid, agent_token = uuid4(), token()
     try:
         with connect() as db:
+            lock_scheduler(db)
+            require_available_ssh_target(db, host, data.ssh_port, wid)
             db.execute("""INSERT INTO workers(id,owner,name,host,ssh_port,ssh_user,host_key,storage_path,
                min_disk_bytes,min_ram_bytes,threads,request_rps,token_hash,provision_state)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'configuring')""",
@@ -600,7 +633,7 @@ def add_worker(data: WorkerProvision, tasks: BackgroundTasks, account=Depends(ad
 
 
 @app.post("/api/workers/{worker_id}/provision", status_code=202)
-def reprovision(worker_id: UUID, data: WorkerProvision, tasks: BackgroundTasks, account=Depends(administrator)):
+def reprovision(worker_id: UUID, data: WorkerProvision, tasks: BackgroundTasks, account=Depends(operator)):
     try:
         host = provision.validate(data)
         data.storage_path = storage_root(data.storage_path)
@@ -614,6 +647,9 @@ def reprovision(worker_id: UUID, data: WorkerProvision, tasks: BackgroundTasks, 
             raise HTTPException(409, "Конфигурация уже выполняется")
         if data.storage_path != worker["storage_path"]:
             raise HTTPException(409, "Каталог привязан к ВМ")
+        if account["role"] != "administrator" and (host != str(worker["host"]) or data.ssh_port != worker["ssh_port"]):
+            raise HTTPException(409, "IP и SSH-порт привязаны к ВМ")
+        require_available_ssh_target(db, host, data.ssh_port, worker_id)
         db.execute("""UPDATE workers SET host=%s,ssh_port=%s,ssh_user=%s,host_key=%s,token_hash=%s,
                       heartbeat=NULL,provision_state='configuring',threads=%s,request_rps=%s,
                       min_disk_bytes=%s,min_ram_bytes=%s WHERE id=%s""",
@@ -835,7 +871,8 @@ def kinescope_link(worker_id: UUID, data: Lease, request: Request, worker=Depend
 
 
 @app.get("/api/videos")
-def videos(offset: int = 0, account=Depends(user)):
+def videos(offset: int = 0, owner_id: UUID | None = None, account=Depends(user)):
+    owner = collection_owner(owner_id, account)
     with connect() as db:
         rows = db.execute("""
             WITH ranked AS (
@@ -854,13 +891,13 @@ def videos(offset: int = 0, account=Depends(user)):
                 LEFT JOIN tickets t ON t.id=d.id AND t.state='leased'
                 LEFT JOIN download_attempts a ON a.download_id=d.id AND a.epoch=t.epoch
                 LEFT JOIN workers live ON live.id=t.worker_id
-                WHERE (j.owner=%s OR %s) AND NOT EXISTS (
+                WHERE (%s::uuid IS NULL OR j.owner=%s) AND NOT EXISTS (
                     SELECT 1 FROM hidden_videos h WHERE h.owner=j.owner AND h.source=j.source
                        AND h.external_id=m.external_id)
             )
             SELECT * FROM ranked WHERE rank=1
             ORDER BY discovered_at DESC,job_id,external_id LIMIT 100 OFFSET %s
-        """, [account["id"], account["role"] == "administrator", max(0, offset)]).fetchall()
+        """, [owner, owner, max(0, offset)]).fetchall()
     return [{**row, "external_id": str(row["external_id"])} for row in rows]
 
 

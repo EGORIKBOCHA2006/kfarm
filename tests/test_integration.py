@@ -268,3 +268,85 @@ def test_registration_creates_isolated_operator():
         auth = headers(session["token"])
         assert client.get("/api/workers", headers=auth).json() == []
         assert client.get("/api/videos", headers=auth).json() == []
+
+
+def test_operator_ssh_enrollment_and_admin_owner_cards(monkeypatch):
+    from base64 import b64encode
+
+    from kfarm import provision
+
+    migrate()
+    monkeypatch.setenv("SSH_NETWORKS", "192.0.2.0/24")
+    calls = []
+
+    def record_install(worker_id, data, host, agent_token):
+        calls.append((str(worker_id), data.auth, host))
+        with connect() as db:
+            db.execute("UPDATE workers SET provision_state='configured' WHERE id=%s", [worker_id])
+
+    monkeypatch.setattr(provision, "provision", record_install)
+    operator_a = user("operator")
+    operator_b = user("operator")
+    viewer = user("viewer")
+    admin = user()
+    label = b"ssh-ed25519"
+    key = b64encode(len(label).to_bytes(4, "big") + label + b"\x00\x00\x00\x20" + bytes(32)).decode()
+    base = dict(name="Моя ВМ", host="192.0.2.10", ssh_user="root", host_key="ssh-ed25519 " + key,
+                auth="password", credential="password-for-test")
+    with (
+        TestClient(app, client=("ssh-owner-a", 51001)) as a,
+        TestClient(app, client=("ssh-owner-b", 51002)) as b,
+        TestClient(app, client=("ssh-viewer", 51003)) as reader,
+        TestClient(app, client=("ssh-admin", 51004)) as manager,
+    ):
+        owner_a, auth_a = login(a, operator_a, "ssh-owner-a")
+        owner_b, auth_b = login(b, operator_b, "ssh-owner-b")
+        _, auth_read = login(reader, viewer, "ssh-viewer")
+        _, auth_admin = login(manager, admin, "ssh-admin")
+
+        assert reader.post("/api/workers", headers=auth_read, json=base).status_code == 403
+        assert a.post("/api/workers", headers=auth_a, json={**base, "host": "198.51.100.10"}).status_code == 422
+        first = a.post("/api/workers", headers=auth_a, json=base)
+        assert first.status_code == 202, first.text
+        id_a = first.json()["id"]
+        assert b.post("/api/workers", headers=auth_b, json=base).status_code == 409
+        ssh_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----"
+        second_data = {**base, "host": "192.0.2.11", "auth": "key", "credential": ssh_key}
+        second = b.post("/api/workers", headers=auth_b, json=second_data)
+        assert second.status_code == 202, second.text
+        id_b = second.json()["id"]
+        assert calls == [(id_a, "password", "192.0.2.10"), (id_b, "key", "192.0.2.11")]
+
+        assert [row["id"] for row in a.get("/api/workers", headers=auth_a).json()] == [id_a]
+        assert a.get(f"/api/workers/{id_b}", headers=auth_a).status_code == 404
+        assert a.patch(f"/api/workers/{id_b}", headers=auth_a, json={"enabled": False}).status_code == 404
+        assert a.post(f"/api/workers/{id_b}/provision", headers=auth_a, json=second_data).status_code == 404
+        assert a.post(f"/api/workers/{id_a}/provision", headers=auth_a, json=second_data).status_code == 409
+        assert a.post(f"/api/workers/{id_a}/provision", headers=auth_a, json=base).status_code == 429
+        with connect() as db:
+            db.execute("DELETE FROM rate_clock WHERE key=%s", ["provision:" + digest("192.0.2.10:22")])
+        assert a.post(f"/api/workers/{id_a}/provision", headers=auth_a, json=base).status_code == 202
+
+        for member, auth, worker_id, title in ((a, auth_a, id_a, "Видео A"), (b, auth_b, id_b, "Видео B")):
+            job = member.post("/api/jobs", headers=auth, json={
+                "name": title, "range": "42", "worker_ids": [worker_id],
+            })
+            assert job.status_code == 201, job.text
+            with connect() as db:
+                db.execute("INSERT INTO items(job_id,external_id,status) VALUES (%s,42,'found')", [job.json()["id"]])
+                db.execute("INSERT INTO media_metadata(job_id,external_id,data) VALUES (%s,42,jsonb_build_object('title',%s::text))",
+                           [job.json()["id"], title])
+
+        assert a.get("/api/users", headers=auth_a).status_code == 403
+        for path in ("/api/workers", "/api/videos"):
+            assert a.get(path, headers=auth_a, params={"owner_id": str(owner_b)}).status_code == 403
+        assert [row["data"]["title"] for row in a.get("/api/videos", headers=auth_a).json()] == ["Видео A"]
+        users = manager.get("/api/users", headers=auth_admin).json()
+        assert {row["id"] for row in users} >= {str(owner_a), str(owner_b)}
+        assert all(set(row) == {"id", "username", "role"} for row in users)
+        for owner, worker_id, title in ((owner_a, id_a, "Видео A"), (owner_b, id_b, "Видео B")):
+            scope = {"owner_id": str(owner)}
+            workers = manager.get("/api/workers", headers=auth_admin, params=scope).json()
+            assert [row["id"] for row in workers] == [worker_id]
+            videos = manager.get("/api/videos", headers=auth_admin, params=scope).json()
+            assert [row["data"]["title"] for row in videos] == [title]

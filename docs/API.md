@@ -13,9 +13,11 @@ JSON, HTTPS в рабочем развёртывании. Для пользов�
 | `GET /api/jobs/{job_id}/items` | Фильтры `status`, курсор `after`. До 100 результатов, ID в JSON представлены строками. |
 | `GET /api/jobs/{job_id}/export` | CSV, до 10 000 результатов с теми же фильтром и курсором. |
 | `GET /api/jobs/{job_id}/events` | Фильтры `worker_id`, `external_id`, `status`, `since`, `until`. Время в ISO 8601 с часовым поясом. |
-| `GET /api/workers`, `GET /api/workers/{worker_id}` | ВМ владельца, состояние агентской связи, метрики, аренды и предупреждения. |
-| `POST /api/workers` | Администратор. `name`, `host`, `ssh_user`, `host_key`, `auth` (`password` или `key`) и `credential`. Дополнительно `ssh_port`, путь и пороги ресурсов. Возвращает ID ВМ и 202. |
-| `POST /api/workers/{worker_id}/provision` | Администратор. Те же параметры. Обновляет адрес при необходимости и меняет токен агента. |
+| `GET /api/users` | Список аккаунтов для администратора. Возвращает ID, логин и роль. |
+| `GET /api/videos?owner_id=…` | Каталог выбранного пользователя для администратора. |
+| `GET /api/workers`, `GET /api/workers/{worker_id}` | ВМ владельца, состояние агента и метрики. Администратор видит все ВМ, `owner_id` фильтрует список по владельцу. |
+| `POST /api/workers` | Оператор добавляет ВМ в свой парк. `name`, `host`, `ssh_user`, `host_key`, `auth` (`password` или `key`) и `credential`. Дополнительно `ssh_port`, путь и пороги ресурсов. Возвращает ID ВМ и 202. |
+| `POST /api/workers/{worker_id}/provision` | Оператор перенастраивает свою ВМ, администратор — любую. Меняет токен агента. Адрес и порт меняет администратор. |
 | `PATCH /api/workers/{worker_id}` | Оператор. `enabled`, `threads`, `request_rps`. Значение `threads: null` включает глобальное значение задания. |
 | `GET /api/workers/{worker_id}/metrics`, `GET /api/workers/{worker_id}/events` | Метрики и события выбранной ВМ. |
 | `GET /api/audit` | Последние действия текущего аккаунта. |

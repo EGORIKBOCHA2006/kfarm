@@ -19,7 +19,8 @@ const captions = {
   overview: ["Обзор", "Задания и ресурсы вашего парка"],
   jobs: ["Задания", "Проверка диапазонов и очередь загрузок"],
   workers: ["Серверы", "Виртуальные машины и состояние агентов"],
-  audit: ["Аудит", "История действий в вашем кабинете"]
+  audit: ["Аудит", "История действий в вашем кабинете"],
+  users: ["Пользователи", "Хосты и видео по владельцам"]
 };
 
 function el(tag, attrs = {}, ...children) {
@@ -102,6 +103,7 @@ $("#login-form").addEventListener("submit", async (event) => {
     const { token, ...account } = await api("/login", { method: "POST", data });
     state.token = token;
     state.account = account;
+    $('[data-tab="users"]').hidden = !admin();
     $("#account-name").textContent = account.username;
     $("#account-role").textContent = roles[account.role];
     $("#avatar").textContent = account.username[0].toUpperCase();
@@ -291,7 +293,7 @@ function workerCard(worker, open) {
       button(worker.enabled ? "Отключить" : "Включить",
         () => mutate("/workers/" + worker.id, "PATCH", { enabled: !worker.enabled })));
   }
-  if (admin() && worker.host && worker.provision_state !== "configuring") {
+  if (writable() && worker.host && worker.provision_state !== "configuring") {
     controls.push(button("Перенастроить", () => workerForm(worker)));
   }
   controls.push(button("События", async () => {
@@ -413,10 +415,11 @@ function workerForm(worker = null) {
   }
   auth.addEventListener("change", credentialField);
   credentialField();
+  const fixedAddress = worker && !admin() ? { readonly: "" } : {};
   const form = el("form", {}, el("div", { class: "fields" },
     field("Имя ВМ", "name", "", worker?.name || "", "text", { required: "", maxlength: 80 }),
-    field("IP-адрес", "host", "192.168.10.11", worker?.host || "", "text", { required: "", maxlength: 45 }),
-    number("SSH-порт", "ssh_port", worker?.ssh_port || 22, 1, 65535),
+    field("IP-адрес", "host", "192.168.10.11", worker?.host || "", "text", { required: "", maxlength: 45, ...fixedAddress }),
+    field("SSH-порт", "ssh_port", "", worker?.ssh_port ?? 22, "number", { min: 1, max: 65535, ...fixedAddress }),
     field("SSH-пользователь", "ssh_user", "operator", worker?.ssh_user || "", "text", { required: "", maxlength: 32 })),
     el("label", {}, "Открытый ключ SSH-сервера", el("input", { name: "host_key", required: "", maxlength: 1500, placeholder: "ssh-ed25519 AAAA…" }),
       el("small", {}, "Возьмите ключ из доверенной консоли ВМ.")),
@@ -516,10 +519,40 @@ async function workerHistory(worker) {
   }
 }
 
+function fleet(workers) {
+  const opened = new Set([...document.querySelectorAll("[data-worker-details][open]")].map((node) => node.dataset.workerDetails));
+  return workers.length ? el("div", { class: "workers" }, workers.map((worker) => el("div", {},
+    workerCard(worker, opened.has(worker.id)), button("Графики и состояние", () => workerHistory(worker))))) : null;
+}
+
+function videoCatalog(data) {
+  const offset = state.videoOffset || 0;
+  const page = (value) => { state.videoOffset = value; refresh(true); };
+  return panel("Каталог", table(["ID", "Название", "Статус", "Хост хранения", "Размер", ""],
+    data.map((row) => [row.external_id, row.data.title,
+      row.status === "found" && row.data.download_allowed ? "Доступно для скачивания" : pill(row.status),
+      row.host || (row.active_host ? "В работе: " + row.active_host : "—"),
+      row.status === "downloading"
+        ? ({video:"Видео", audio:"Звук", assembling:"Сборка", verifying:"Проверка"}[row.phase] || "Загрузка")
+          + " · " + bytes(row.staged_bytes || 0) : bytes(row.bytes),
+      el("div", {class: "actions"}, videoAction(row),
+        writable() && !["download_queued", "downloading", "retry_wait", "rate_limited"].includes(row.status)
+          ? button("Удалить из каталога", () => openDialog("Удалить видео из каталога?", el("div", {},
+            el("p", {}, "Файл на диске и история задания сохранятся."),
+            button("Удалить из каталога", () => {
+              $("#dialog").close();
+              mutate("/jobs/" + row.job_id + "/videos/" + row.external_id, "DELETE");
+            }, "danger"))), "danger") : null)]), "Видео пока нет"), el("div", {class:"actions"},
+    offset ? button("Назад", () => page(offset - 100)) : null,
+    data.length === 100 ? button("Далее", () => page(offset + 100)) : null));
+}
+
 let generation = 0;
-async function navigate(tab, job = null) {
+async function navigate(tab, job = null, owner = null) {
   state.tab = tab;
   state.job = job;
+  state.owner = owner;
+  state.videoOffset = 0;
   state.filter = "";
   state.after = "-1";
   state.eventFilter = {};
@@ -532,9 +565,9 @@ async function refresh(force = false) {
   if (!state.token || !force && ($("#dialog").open || ($("#view").contains(focus) &&
       focus.matches("input, select, textarea")))) return;
   const turn = ++generation;
-  const { tab, job } = state;
+  const { tab, job, owner } = state;
   try {
-    const requests = [api("/workers")];
+    const requests = [api("/workers" + (owner ? "?owner_id=" + owner.id : ""))];
     if (job) {
       const filter = new URLSearchParams({ status: state.filter, after: state.after });
       const logs = new URLSearchParams(Object.entries(state.eventFilter).filter(([, value]) => value)
@@ -542,14 +575,17 @@ async function refresh(force = false) {
       requests.push(api("/jobs/" + job), api("/jobs/" + job + "/items?" + filter), api("/jobs/" + job + "/events?" + logs));
     } else if (tab === "audit") requests.push(api("/audit"));
     else if (tab === "videos") requests.push(api("/videos?offset=" + (state.videoOffset || 0)));
-    else if (tab !== "workers") requests.push(api("/jobs"));
+    else if (tab === "users") {
+      requests.push(owner ? Promise.resolve(owner) : api("/users"));
+      if (owner) requests.push(api("/videos?owner_id=" + owner.id + "&offset=" + (state.videoOffset || 0)));
+    } else if (tab !== "workers") requests.push(api("/jobs"));
     const [workers, data, results, logs] = await Promise.all(requests);
     if (turn !== generation || !state.token) return;
     state.workers = workers;
     const [title, description] = captions[tab];
-    $("#page-title").textContent = job ? data.name : title;
+    $("#page-title").textContent = job ? data.name : owner?.username || title;
     $("#breadcrumb").textContent = job ? "Личный кабинет / Задания" : "Личный кабинет / " + title;
-    $("#page-description").textContent = job ? "Диапазон " + range(data) + (data.source === "kinescope" ? " · Kinescope" : "") : description;
+    $("#page-description").textContent = job ? "Диапазон " + range(data) + (data.source === "kinescope" ? " · Kinescope" : "") : owner ? roles[owner.role] : description;
     const live = $("#connection");
     live.classList.remove("off");
     live.lastChild.textContent = "Данные актуальны";
@@ -570,31 +606,19 @@ async function refresh(force = false) {
       if (writable()) $("#actions").append(button("+ Новое задание", () => jobForm(), "primary"));
       content = tab === "overview" ? dashboard(data) : panel("Все задания", jobsTable(data));
     } else if (tab === "workers") {
-      if (admin()) $("#actions").append(button("+ Добавить ВМ", () => workerForm(), "primary"));
-      const opened = new Set([...document.querySelectorAll("[data-worker-details][open]")].map((node) => node.dataset.workerDetails));
-      content = workers.length ? el("div", { class: "workers" }, workers.map((worker) => el("div", {}, workerCard(worker, opened.has(worker.id)),
-          button("Графики и состояние", () => workerHistory(worker))))) :
-        panel("Ваш парк", blank("Подключите первую виртуальную машину"));
+      if (writable()) $("#actions").append(button("+ Добавить ВМ", () => workerForm(), "primary"));
+      content = fleet(workers) || panel("Ваш парк", blank("Подключите первую виртуальную машину"));
     } else if (tab === "videos") {
-      const offset = state.videoOffset || 0;
-      const page = (value) => { state.videoOffset = value; refresh(true); };
-      content = panel("Каталог", table(["ID", "Название", "Статус", "Хост хранения", "Размер", ""],
-        data.map((row) => [row.external_id, row.data.title,
-          row.status === "found" && row.data.download_allowed ? "Доступно для скачивания" : pill(row.status),
-          row.host || (row.active_host ? "В работе: " + row.active_host : "—"),
-          row.status === "downloading"
-            ? ({video:"Видео", audio:"Звук", assembling:"Сборка", verifying:"Проверка"}[row.phase] || "Загрузка")
-              + " · " + bytes(row.staged_bytes || 0) : bytes(row.bytes),
-          el("div", {class: "actions"}, videoAction(row),
-            writable() && !["download_queued", "downloading", "retry_wait", "rate_limited"].includes(row.status)
-              ? button("Удалить из каталога", () => openDialog("Удалить видео из каталога?", el("div", {},
-                el("p", {}, "Файл на диске и история задания сохранятся."),
-                button("Удалить из каталога", () => {
-                  $("#dialog").close();
-                  mutate("/jobs/" + row.job_id + "/videos/" + row.external_id, "DELETE");
-                }, "danger"))), "danger") : null)]), "Видео пока нет"), el("div", {class:"actions"},
-        offset ? button("Назад", () => page(offset - 100)) : null,
-        data.length === 100 ? button("Далее", () => page(offset + 100)) : null));
+      content = videoCatalog(data);
+    } else if (tab === "users") {
+      if (owner) {
+        $("#actions").append(button("К пользователям", () => navigate("users")));
+        content = [panel("Хосты", fleet(workers) || blank("У пользователя пока нет ВМ")), videoCatalog(results)];
+      } else {
+        content = panel("Аккаунты", table(["Пользователь", "Роль", ""], data.map((person) =>
+          [person.username, roles[person.role], button("Открыть карточку", () => navigate("users", null, person))])),
+          "Пользователей пока нет");
+      }
     } else content = auditTable(data);
     $("#view").replaceChildren(...[content].flat());
     if (focusIndex >= 0) focusArea.querySelectorAll(focusItems)[focusIndex]?.focus({ preventScroll: true });
