@@ -277,6 +277,7 @@ def test_operator_ssh_enrollment_and_admin_owner_cards(monkeypatch):
 
     migrate()
     monkeypatch.setenv("SSH_NETWORKS", "192.0.2.0/24")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://kfarm.example.test")
     calls = []
 
     def record_install(worker_id, data, host, agent_token):
