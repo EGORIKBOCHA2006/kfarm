@@ -77,7 +77,7 @@ umask 077
 mkdir -p workers
 if [[ ! -s workers/$1.json ]]; then
   docker compose -p kfarm -f deploy/standalone.yaml --env-file .env exec -T connector \
-    python -m kfarm.cli enroll admin "$1" --threads 4 > "workers/$1.json.new"
+    python -m kfarm.cli enroll admin "$1" --threads 4 < /dev/null > "workers/$1.json.new"
   mv "workers/$1.json.new" "workers/$1.json"
 fi
 cat "workers/$1.json"
