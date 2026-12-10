@@ -1,0 +1,83 @@
+services:
+  caddy:
+    image: caddy:2
+    environment:
+      KFARM_DOMAIN: "${KFARM_DOMAIN:?}"
+    ports: ["443:443"]
+    volumes:
+      - ./Caddyfile.standalone:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks:
+      edge:
+        ipv4_address: "172.30.45.2"
+    restart: unless-stopped
+  connector:
+    image: "${KFARM_IMAGE:-kfarm-remote:local}"
+    build:
+      context: ..
+    command: ["uvicorn", "kfarm.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1,172.30.45.2", "--no-access-log"]
+    environment:
+      KFARM_PRIVATE_STACK: "1"
+      PUBLIC_ORIGIN: "https://${KFARM_DOMAIN:?}"
+      CATALOG_ORIGIN: "https://kinescope.io"
+      DATABASE_URL: "postgresql://kfarm:${DB_PASSWORD:?}@db/kfarm"
+      AMQP_URL: "amqp://kfarm:${MQ_PASSWORD:?}@rabbit/"
+      KINESCOPE_OWNER: "${KFARM_ADMIN:-admin}"
+      KFARM_PUBLIC_NUMERIC: "1"
+      KFARM_PUBLIC_HLS: "${KFARM_PUBLIC_HLS:-0}"
+      KFARM_PUBLIC_ID_SCOPE: "${KFARM_PUBLIC_ID_SCOPE:-}"
+      SSH_NETWORKS: "${SSH_NETWORKS:-}"
+      KFARM_OPEN_REGISTRATION: "${KFARM_OPEN_REGISTRATION:-0}"
+      KFARM_AGENT_CA: /run/kfarm-trust/ca.crt
+    volumes:
+      - ../trust:/run/kfarm-trust:ro
+    networks: [edge, backend]
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; r=u.Request('http://127.0.0.1:8000/health',headers={'X-Forwarded-Proto':'https'}); u.urlopen(r,timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kfarm
+      POSTGRES_DB: kfarm
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?}"
+    volumes: [postgres:/var/lib/postgresql/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kfarm"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    restart: unless-stopped
+  rabbit:
+    image: rabbitmq:4.3
+    environment:
+      RABBITMQ_DEFAULT_USER: kfarm
+      RABBITMQ_DEFAULT_PASS: "${MQ_PASSWORD:?}"
+    volumes: [rabbit:/var/lib/rabbitmq]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+    restart: unless-stopped
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.45.0/28
+  backend:
+    internal: true
+volumes:
+  postgres:
+  rabbit:
+  certificates:

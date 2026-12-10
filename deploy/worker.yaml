@@ -1,0 +1,13 @@
+services:
+  worker:
+    image: "${KFARM_IMAGE:-kfarm-remote:local}"
+    build:
+      context: ..
+    command: ["python", "-m", "kfarm.agent"]
+    environment:
+      KFARM_AGENT_CONFIG: /run/kfarm-agent.json
+    volumes:
+      - ../agent.json:/run/kfarm-agent.json:ro
+      - ../ca.crt:/run/kfarm-ca.crt:ro
+      - /srv/kfarm:/srv/kfarm
+    restart: unless-stopped

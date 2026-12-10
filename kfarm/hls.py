@@ -1,5 +1,6 @@
 """Fetch an authorized Kinescope HLS VOD and remux local segments into MP4."""
 
+import logging
 import math
 import re
 import shutil
@@ -16,8 +17,10 @@ from .domain import hls_resource_url
 MIB = 1024**2
 MAX_SOURCE = 8 * 1024 * MIB
 MAX_SEGMENTS = 12000
+MAX_FFMPEG_SECONDS = 6 * 60 * 60
 REDIRECTS = {301, 302, 303, 307, 308}
 SEGMENT_EXTENSIONS = {".mp4", ".m4s", ".ts", ".aac", ".m4a"}
+LOG = logging.getLogger(__name__)
 
 
 class HLSError(Exception):
@@ -185,24 +188,31 @@ class HLSDownload:
         target.write_text("\n".join(lines) + "\n")
         return target
 
-    def run_ffmpeg(self, binary, args, timeout):
+    def run_ffmpeg(self, binary, args, timeout, *, phase):
         start = time.monotonic()
         command = [binary, "-nostdin", "-hide_banner", "-loglevel", "error", *args]
         with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            LOG.info("FFmpeg %s: started (pid=%d, timeout=%.0fs)", phase, process.pid, timeout)
             try:
                 while process.poll() is None:
                     self.check_resources(0)
                     if time.monotonic() - start > timeout:
+                        LOG.warning("FFmpeg %s: timed out after %.1fs (pid=%d)",
+                                    phase, time.monotonic() - start, process.pid)
                         raise HLSError("timeout")
                     time.sleep(0.2)
                 if process.returncode:
+                    LOG.warning("FFmpeg %s: exited with code %d (pid=%d)",
+                                phase, process.returncode, process.pid)
                     self.check_resources(0)
                     raise HLSError("integrity")
+                LOG.info("FFmpeg %s: finished in %.1fs (pid=%d)",
+                         phase, time.monotonic() - start, process.pid)
             finally:
                 if process.poll() is None:
                     process.kill()
 
-    def download(self, url, destination):
+    def download(self, url, destination, *, on_phase=None):
         binary = shutil.which("ffmpeg")
         if not binary:
             raise HLSError("failed")
@@ -210,20 +220,29 @@ class HLSDownload:
         with TemporaryDirectory(prefix=".hls-", dir=destination.parent) as temp:
             directory = Path(temp)
             tracks = []
+            duration = 0
             for index, (playlist, track_url) in enumerate(choices(master, base)):
+                if on_phase:
+                    on_phase("video" if index == 0 else "audio", self.staged)
                 playlist, track_url = (playlist, track_url) if playlist is not None else self.playlist(track_url)
                 tracks.append(self.stage_track(playlist, track_url, directory, index))
+                duration = max(duration, sum(segment.duration for segment in playlist.segments))
             self.check_resources(self.staged + 8 * MIB)
             result = directory / "assembled.mp4"
             inputs = []
             for track in tracks:
                 inputs += ["-protocol_whitelist", "file", "-threads", "1", "-i", str(track)]
             audio = "1:a:0" if len(tracks) == 2 else "0:a:0?"
-            limit = max(180, self.timeout * 15)
+            # Full decoding can take minutes on the worker even when every HTTP request is fast.
+            limit = min(MAX_FFMPEG_SECONDS, max(180, self.timeout * 15, duration))
+            if on_phase:
+                on_phase("assembling", self.staged)
             self.run_ffmpeg(binary, [*inputs, "-map", "0:v:0", "-map", audio, "-c", "copy", "-movflags",
-                                     "+faststart", str(result)], limit)
+                                     "+faststart", str(result)], limit, phase="assembly")
+            if on_phase:
+                on_phase("verifying", self.staged)
             self.run_ffmpeg(binary, ["-xerror", "-protocol_whitelist", "file", "-threads", "1",
-                                     "-i", str(result), "-f", "null", "-"], limit)
+                                     "-i", str(result), "-f", "null", "-"], limit, phase="verification")
             if not 0 < result.stat().st_size <= MAX_SOURCE:
                 raise HLSError("integrity")
             result.replace(destination)

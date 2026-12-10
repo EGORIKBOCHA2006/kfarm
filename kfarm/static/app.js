@@ -464,6 +464,58 @@ function videoAction(row) {
   return null;
 }
 
+const themeButton = $("#theme-toggle");
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  themeButton.textContent = theme === "light" ? "Тёмная тема" : "Светлая тема";
+}
+applyTheme(localStorage.getItem("kfarm-theme") || "dark");
+themeButton.addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+  localStorage.setItem("kfarm-theme", next);
+  applyTheme(next);
+});
+
+function workerChart(title, samples, max, format) {
+  const section = el("section", {}, el("h3", {}, title));
+  if (!samples.length) {
+    section.append(el("p", {}, "Нет измерений"));
+    return section;
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 300 75");
+  svg.setAttribute("class", "metric-chart");
+  svg.setAttribute("aria-label", title);
+  const line = document.createElementNS(svg.namespaceURI, "polyline");
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", "currentColor");
+  line.setAttribute("stroke-width", "2");
+  line.setAttribute("points", samples.map((value, i) =>
+    (i * 300 / Math.max(1, samples.length - 1)) + "," + (72 - 68 * Math.min(value / max, 1))).join(" "));
+  svg.append(line);
+  section.append(svg, el("p", {}, "Последнее: " + format(samples.at(-1))));
+  return section;
+}
+
+async function workerHistory(worker) {
+  try {
+    const [health, rows] = await Promise.all([api("/workers/" + worker.id + "/health"),
+                                         api("/workers/" + worker.id + "/metrics")]);
+    const samples = rows.slice(0, 120).reverse();
+    const series = key => samples.map(row => Number(row.data[key]) || 0);
+    openDialog(worker.name, el("div", {},
+      el("p", {}, (health.online ? "Heartbeat получен" : "Нет heartbeat") + " · " +
+        (health.heartbeat_age_seconds == null ? "—" : Math.floor(health.heartbeat_age_seconds) + " с назад")),
+      el("p", {}, worker.storage_path),
+      workerChart("CPU, %", series("cpu"), 100, x => x.toFixed(1) + "%"),
+      workerChart("RAM, %", series("ram_percent"), 100, x => x.toFixed(1) + "%"),
+      workerChart("Свободно на файловой системе каталога", series("disk_free"),
+                  Math.max(1, ...series("disk_total")), bytes)));
+  } catch (error) {
+    showFeedback(error.message);
+  }
+}
+
 let generation = 0;
 async function navigate(tab, job = null) {
   state.tab = tab;
@@ -520,7 +572,8 @@ async function refresh(force = false) {
     } else if (tab === "workers") {
       if (admin()) $("#actions").append(button("+ Добавить ВМ", () => workerForm(), "primary"));
       const opened = new Set([...document.querySelectorAll("[data-worker-details][open]")].map((node) => node.dataset.workerDetails));
-      content = workers.length ? el("div", { class: "workers" }, workers.map((worker) => workerCard(worker, opened.has(worker.id)))) :
+      content = workers.length ? el("div", { class: "workers" }, workers.map((worker) => el("div", {}, workerCard(worker, opened.has(worker.id)),
+          button("Графики и состояние", () => workerHistory(worker))))) :
         panel("Ваш парк", blank("Подключите первую виртуальную машину"));
     } else if (tab === "videos") {
       const offset = state.videoOffset || 0;
@@ -529,8 +582,17 @@ async function refresh(force = false) {
         data.map((row) => [row.external_id, row.data.title,
           row.status === "found" && row.data.download_allowed ? "Доступно для скачивания" : pill(row.status),
           row.host || (row.active_host ? "В работе: " + row.active_host : "—"),
-          row.status === "downloading" ? bytes(row.staged_bytes || 0) + " принято" : bytes(row.bytes),
-          videoAction(row)]), "Видео пока нет"), el("div", {class:"actions"},
+          row.status === "downloading"
+            ? ({video:"Видео", audio:"Звук", assembling:"Сборка", verifying:"Проверка"}[row.phase] || "Загрузка")
+              + " · " + bytes(row.staged_bytes || 0) : bytes(row.bytes),
+          el("div", {class: "actions"}, videoAction(row),
+            writable() && !["download_queued", "downloading", "retry_wait", "rate_limited"].includes(row.status)
+              ? button("Удалить из каталога", () => openDialog("Удалить видео из каталога?", el("div", {},
+                el("p", {}, "Файл на диске и история задания сохранятся."),
+                button("Удалить из каталога", () => {
+                  $("#dialog").close();
+                  mutate("/jobs/" + row.job_id + "/videos/" + row.external_id, "DELETE");
+                }, "danger"))), "danger") : null)]), "Видео пока нет"), el("div", {class:"actions"},
         offset ? button("Назад", () => page(offset - 100)) : null,
         data.length === 100 ? button("Далее", () => page(offset + 100)) : null));
     } else content = auditTable(data);

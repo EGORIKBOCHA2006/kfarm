@@ -152,3 +152,15 @@ sequenceDiagram
 ### Код реализации
 
 [Координатор и HTTP-маршруты](https://github.com/EGORIKBOCHA2006/kfarm/blob/main/kfarm/api.py) · [Планировщик](https://github.com/EGORIKBOCHA2006/kfarm/blob/main/kfarm/scheduler.py) · [Мост RabbitMQ](https://github.com/EGORIKBOCHA2006/kfarm/blob/main/kfarm/broker.py) · [Агент](https://github.com/EGORIKBOCHA2006/kfarm/blob/main/kfarm/agent.py) · [HLS](https://github.com/EGORIKBOCHA2006/kfarm/blob/main/kfarm/hls.py) · [Миграции](https://github.com/EGORIKBOCHA2006/kfarm/tree/main/migrations)
+
+## Установка на чистые ВМ по SSH
+
+`scripts/deploy.sh CONTROLLER IP_OR_DNS [WORKER_SSH_ALIAS ...]` запускается из репозитория. SSH-цели должны принимать вход с правами root. Для нестандартного порта, пользователя и ключей задайте `SSH_CONFIG`. OpenSSH проверяет ключи хостов по known_hosts, а пароли при необходимости запрашивает у оператора. Для установки через UI задайте `KFARM_SSH_NETWORKS` перед первым развёртыванием и вводите доверенный ключ ВМ вместе с IP и SSH-паролем. На существующем стенде обновите `SSH_NETWORKS` в серверном `.env` перед повторным запуском.
+
+```bash
+KFARM_SSH_NETWORKS=192.0.2.20/32 ./scripts/deploy.sh coordinator 192.0.2.10 worker-1
+```
+
+Контроллер поднимает Caddy, координатор, PostgreSQL и RabbitMQ. PostgreSQL и RabbitMQ доступны по внутренней сети Docker без опубликованных портов. HTTPS на IP использует CA Caddy. Публичный сертификат CA нужно импортировать в доверенные сертификаты клиента. Скрипт передаёт CA воркерам, а Ansible передаёт его при установке агента из UI. Для публичного DNS с публично доверенным сертификатом используйте профиль `production.yaml`. Первый пароль администратора хранится на координаторе в `/opt/kfarm-deploy/admin-password`. Повторный запуск сохраняет БД, пароли и конфигурацию агентов. Директория загрузок агента — `/srv/kfarm` по умолчанию.
+
+Кнопка «Графики и состояние» показывает CPU, RAM, свободное место на файловой системе каталога и давность heartbeat. Для диагностики используйте `docker compose logs connector` и `docker compose logs worker` с соответствующим манифестом. Агент регистрирует выдачу аренд и фазу FFmpeg. Вкладка «Видео» позволяет удалить запись из каталога, сохранив историю и файл на диске. Перед удалением активной записи загрузку нужно отменить.

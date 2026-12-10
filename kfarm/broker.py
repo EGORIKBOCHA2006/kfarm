@@ -13,7 +13,7 @@ LOG = logging.getLogger("kfarm")
 
 def open_broker():
     url = urlsplit(os.environ["AMQP_URL"])
-    if url.scheme != "amqps" and not (url.scheme == "amqp" and os.getenv("KFARM_LAB") == "1"):
+    if url.scheme != "amqps" and not (url.scheme == "amqp" and (os.getenv("KFARM_LAB") == "1" or os.getenv("KFARM_PRIVATE_STACK") == "1")):
         raise ValueError("AMQPS required")
     settings = None
     if url.scheme == "amqps":

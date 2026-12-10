@@ -161,4 +161,5 @@ class DownloadResult(Lease):
 
 
 class FileProgress(Lease):
+    phase: Literal["video", "audio", "assembling", "verifying"] | None = None
     bytes: int = Field(ge=0, le=2**50)

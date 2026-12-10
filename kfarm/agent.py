@@ -164,7 +164,9 @@ class Agent:
         self.threads = threads
         self.public = public
         self.catalog = catalog
-        tls = ssl.create_default_context(cafile=ca)
+        tls = ssl.create_default_context()
+        if ca:
+            tls.load_verify_locations(cafile=ca)
         self.client = httpx.Client(base_url=public, headers={"Authorization": f"Bearer {secret}"},
                                    verify=tls, trust_env=False, timeout=6)
         self.source = httpx.Client(base_url=catalog, follow_redirects=False, verify=tls, trust_env=False,
@@ -211,6 +213,8 @@ class Agent:
                 else:
                     response = self.send(f"{self.prefix}/heartbeat", report)
                 self.last_heartbeat = time.monotonic()
+                if "active" not in response:
+                    LOG.info("worker registered id=%s", self.worker)
                 self.heartbeat_period = response["heartbeat"]
                 self.lease_seconds = response["lease_seconds"]
                 self.min_disk, self.min_ram = response["min_disk"], response["min_ram"]
@@ -366,7 +370,8 @@ class Agent:
             raise TransferError(link["status"], link.get("retry_after", 0), link.get("http_status"))
         downloader = HLSDownload(self.source, work["timeout"], lambda: self.permit(lease, cancel),
                                  resources, progress, response_error)
-        return downloader.download(link.get("url"), path)
+        return downloader.download(link.get("url"), path, on_phase=lambda phase, size: self.send(
+            f"{self.prefix}/file-progress", {**lease, "bytes": size, "phase": phase}, cancel))
 
     def verify_hls_cache(self, final, metadata, cancel):
         try:
@@ -496,6 +501,7 @@ class Agent:
                     cancel = threading.Event()
                     with self.lock:
                         self.inflight[(work["ticket_id"], work["epoch"])] = cancel
+                    LOG.info("lease acquired ticket=%s kind=%s epoch=%s", work["ticket_id"], work["kind"], work["epoch"])
                     pool.submit(self.execute, work, cancel)
                 except (Cancelled, httpx.HTTPError):
                     self.stop.wait(0.5)

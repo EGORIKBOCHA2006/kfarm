@@ -55,7 +55,7 @@ def scheduler_loop(stop):
 async def lifespan(app):
     app.state.public_origin = origin(os.environ["PUBLIC_ORIGIN"], allow_http=lab())
     app.state.catalog_origin = origin(os.environ["CATALOG_ORIGIN"], allow_http=lab())
-    if not lab() and conninfo_to_dict(os.environ["DATABASE_URL"]).get("sslmode") != "verify-full":
+    if not lab() and os.getenv("KFARM_PRIVATE_STACK") != "1" and conninfo_to_dict(os.environ["DATABASE_URL"]).get("sslmode") != "verify-full":
         raise ValueError("Для PostgreSQL требуется sslmode=verify-full")
     if not 1 <= int(os.getenv("GLOBAL_RPS", "25")) <= 500:
         raise ValueError("GLOBAL_RPS должен быть в диапазоне от 1 до 500")
@@ -731,8 +731,8 @@ def file_progress(worker_id: UUID, data: FileProgress, worker=Depends(principal)
     with connect() as db:
         record = active(db, worker, data, "download")
         if record:
-            db.execute("""UPDATE download_attempts SET downloaded_bytes=%s WHERE download_id=%s AND epoch=%s""",
-                       [min(data.bytes, record["payload"]["metadata"].get("bytes") or data.bytes), data.ticket_id, data.epoch])
+            db.execute("""UPDATE download_attempts SET downloaded_bytes=%s,phase=coalesce(%s,phase) WHERE download_id=%s AND epoch=%s""",
+                       [min(data.bytes, record["payload"]["metadata"].get("bytes") or data.bytes), data.phase, data.ticket_id, data.epoch])
     return {"ok": True}
 
 
@@ -840,7 +840,7 @@ def videos(offset: int = 0, account=Depends(user)):
         rows = db.execute("""
             WITH ranked AS (
                 SELECT j.id AS job_id,m.external_id,j.state,i.status,m.data,f.bytes,
-                       w.name AS host, a.downloaded_bytes AS staged_bytes, live.name AS active_host,
+                       w.name AS host, a.downloaded_bytes AS staged_bytes, a.phase, live.name AS active_host,
                        m.discovered_at,
                        row_number() OVER (PARTITION BY j.owner,j.source,m.external_id ORDER BY
                            CASE i.status WHEN 'completed' THEN 0 WHEN 'downloading' THEN 1
@@ -854,7 +854,9 @@ def videos(offset: int = 0, account=Depends(user)):
                 LEFT JOIN tickets t ON t.id=d.id AND t.state='leased'
                 LEFT JOIN download_attempts a ON a.download_id=d.id AND a.epoch=t.epoch
                 LEFT JOIN workers live ON live.id=t.worker_id
-                WHERE j.owner=%s OR %s
+                WHERE (j.owner=%s OR %s) AND NOT EXISTS (
+                    SELECT 1 FROM hidden_videos h WHERE h.owner=j.owner AND h.source=j.source
+                       AND h.external_id=m.external_id)
             )
             SELECT * FROM ranked WHERE rank=1
             ORDER BY discovered_at DESC,job_id,external_id LIMIT 100 OFFSET %s
@@ -916,3 +918,36 @@ def cancel_video(job_id: UUID, video: int, account=Depends(operator)):
         event(db, "cancel_download", "cancelled", job=job_id, worker=ticket["worker_id"], external_id=video)
         audit(db, account["id"], "cancel_download", job=job_id)
     return {"cancelled": True}
+
+
+@app.delete("/api/jobs/{job_id}/videos/{video}")
+def hide_video(job_id: UUID, video: int, account=Depends(operator)):
+    if not 0 <= video <= MAX_ID:
+        raise HTTPException(422, "Некорректный ID видео")
+    with connect() as db:
+        lock_scheduler(db)
+        job = own_job(db, job_id, account)
+        if not db.execute("SELECT 1 FROM media_metadata WHERE job_id=%s AND external_id=%s",
+                          [job_id, video]).fetchone():
+            raise HTTPException(404, "Видео не найдено")
+        active_download = db.execute("""
+            SELECT 1 FROM jobs j JOIN downloads d ON d.job_id=j.id JOIN tickets t ON t.id=d.id
+            WHERE j.owner=%s AND j.source=%s AND d.external_id=%s
+              AND t.state IN ('publishing','ready','leased')
+        """, [job["owner"], job["source"], video]).fetchone()
+        if active_download:
+            raise HTTPException(409, "Сначала отмените загрузку")
+        db.execute("""INSERT INTO hidden_videos(owner,source,external_id) VALUES (%s,%s,%s)
+                      ON CONFLICT DO NOTHING""", [job["owner"], job["source"], video])
+        audit(db, account["id"], "hide_video", job=job_id)
+    return {"deleted_from_catalog": True}
+
+
+@app.get("/api/workers/{worker_id}/health")
+def worker_health(worker_id: UUID, account=Depends(user)):
+    with connect() as db:
+        view = worker_view(db, own_worker(db, worker_id, account))
+    heartbeat = view["heartbeat"]
+    return {"online": view["online"], "ready": view["enabled"] and view["healthy"],
+            "heartbeat": heartbeat, "heartbeat_age_seconds": max(0, (utcnow()-heartbeat).total_seconds()) if heartbeat else None,
+            "alerts": view["alerts"]}

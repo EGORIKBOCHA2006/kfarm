@@ -75,6 +75,9 @@ def provision(worker_id, data, host, agent_token):
                 "kfarm_storage_path": data.storage_path, "kfarm_threads": 128,
                 "kfarm_src": str(DEPLOY.parent / "kfarm"),
             }
+            ca_path = os.getenv("KFARM_AGENT_CA")
+            if ca_path:
+                config["kfarm_ca_pem"] = Path(ca_path).read_text()
             (tmp / "vars.json").write_text(json.dumps(config))
             rc = subprocess.run(
                 ["ansible-playbook", "-i", str(tmp / "inventory.yml"), str(DEPLOY / "agent.yml"),

@@ -1,0 +1,4 @@
+{$KFARM_DOMAIN} {
+    tls internal
+    reverse_proxy connector:8000
+}

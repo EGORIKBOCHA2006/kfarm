@@ -84,13 +84,23 @@
         umask: "0022"
       notify: Перезапустить агент
 
+    - name: Установить CA координатора
+      ansible.builtin.copy:
+        dest: /etc/kfarm/ca.crt
+        owner: root
+        group: kfarm
+        mode: "0640"
+        content: "{{ kfarm_ca_pem }}"
+      when: kfarm_ca_pem is defined
+      notify: Перезапустить агент
+
     - name: Записать конфигурацию агента
       ansible.builtin.copy:
         dest: /etc/kfarm/agent.json
         owner: root
         group: kfarm
         mode: "0640"
-        content: "{{ {'worker_id': kfarm_worker_id, 'token': kfarm_worker_token, 'public': kfarm_origin, 'catalog': kfarm_catalog_origin, 'storage': kfarm_storage_path, 'threads': kfarm_threads} | to_json }}"
+        content: "{{ {'worker_id': kfarm_worker_id, 'token': kfarm_worker_token, 'public': kfarm_origin, 'catalog': kfarm_catalog_origin, 'storage': kfarm_storage_path, 'threads': kfarm_threads, 'ca': ('/etc/kfarm/ca.crt' if kfarm_ca_pem is defined else none)} | to_json }}"
       no_log: true
       notify: Перезапустить агент
 
