@@ -518,7 +518,8 @@ def main():
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = json.loads(Path(os.environ["KFARM_AGENT_CONFIG"]).read_text())
     lab = os.getenv("KFARM_LAB") == "1"
-    agent = Agent(settings["worker_id"], settings["token"], origin(settings["public"], lab),
+    public = origin(settings["public"], allow_http=lab or settings.get("allow_http") is True)
+    agent = Agent(settings["worker_id"], settings["token"], public,
                   origin(settings["catalog"], lab), Path(settings["storage"]), settings.get("threads", 16),
                   settings.get("ca") or None)
     for sig in (signal.SIGINT, signal.SIGTERM):

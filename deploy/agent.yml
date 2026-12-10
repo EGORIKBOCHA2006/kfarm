@@ -100,7 +100,7 @@
         owner: root
         group: kfarm
         mode: "0640"
-        content: "{{ {'worker_id': kfarm_worker_id, 'token': kfarm_worker_token, 'public': kfarm_origin, 'catalog': kfarm_catalog_origin, 'storage': kfarm_storage_path, 'threads': kfarm_threads, 'ca': ('/etc/kfarm/ca.crt' if kfarm_ca_pem is defined else none)} | to_json }}"
+        content: "{{ {'worker_id': kfarm_worker_id, 'token': kfarm_worker_token, 'public': kfarm_origin, 'catalog': kfarm_catalog_origin, 'storage': kfarm_storage_path, 'threads': kfarm_threads, 'ca': ('/etc/kfarm/ca.crt' if kfarm_ca_pem is defined else none), 'allow_http': kfarm_origin.startswith('http://')} | to_json }}"
       no_log: true
       notify: Перезапустить агент
 

@@ -53,7 +53,7 @@ def scheduler_loop(stop):
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.public_origin = origin(os.environ["PUBLIC_ORIGIN"], allow_http=lab())
+    app.state.public_origin = origin(os.environ["PUBLIC_ORIGIN"], allow_http=lab() or os.getenv("KFARM_HTTP") == "1")
     app.state.catalog_origin = origin(os.environ["CATALOG_ORIGIN"], allow_http=lab())
     if not lab() and os.getenv("KFARM_PRIVATE_STACK") != "1" and conninfo_to_dict(os.environ["DATABASE_URL"]).get("sslmode") != "verify-full":
         raise ValueError("Для PostgreSQL требуется sslmode=verify-full")
@@ -93,7 +93,8 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.middleware("http")
 async def security(request, call_next):
     configured_origin = getattr(app.state, "public_origin", None)
-    if not lab() and request.url.scheme != "https":
+    https_required = not lab() and not (configured_origin or "").startswith("http://")
+    if https_required and request.url.scheme != "https":
         return JSONResponse({"detail": "Требуется HTTPS"}, 400)
     if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("origin") not in {None, configured_origin}:
         return JSONResponse({"detail": "Запрос с чужого origin"}, 403)
@@ -109,7 +110,7 @@ async def security(request, call_next):
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
         "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     })
-    if not lab():
+    if https_required:
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 

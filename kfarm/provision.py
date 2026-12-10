@@ -39,7 +39,7 @@ def validate(data):
         raise ValueError("Требуется поддерживаемый приватный ключ SSH")
     if data.auth == "password" and (len(data.credential) > 1024 or any(c in data.credential for c in "\0\r\n")):
         raise ValueError("Недопустимый формат SSH-пароля")
-    origin(os.environ["PUBLIC_ORIGIN"])
+    origin(os.environ["PUBLIC_ORIGIN"], allow_http=os.getenv("KFARM_HTTP") == "1")
     return str(host)
 
 
@@ -70,7 +70,7 @@ def provision(worker_id, data, host, agent_token):
             (tmp / "inventory.yml").write_text(text)
             config = {
                 "kfarm_worker_id": str(worker_id), "kfarm_worker_token": agent_token,
-                "kfarm_origin": origin(os.environ["PUBLIC_ORIGIN"]),
+                "kfarm_origin": origin(os.environ["PUBLIC_ORIGIN"], allow_http=os.getenv("KFARM_HTTP") == "1"),
                 "kfarm_catalog_origin": origin(os.environ["CATALOG_ORIGIN"]),
                 "kfarm_storage_path": data.storage_path, "kfarm_threads": 128,
                 "kfarm_src": str(DEPLOY.parent / "kfarm"),

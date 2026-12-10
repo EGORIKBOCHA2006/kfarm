@@ -3,9 +3,9 @@ services:
     image: caddy:2
     environment:
       KFARM_DOMAIN: "${KFARM_DOMAIN:?}"
-    ports: ["443:443"]
+    ports: ["${KFARM_PORT:-443}:${KFARM_PORT:-443}"]
     volumes:
-      - ./Caddyfile.standalone:/etc/caddy/Caddyfile:ro
+      - ./${KFARM_CADDYFILE:-Caddyfile.standalone}:/etc/caddy/Caddyfile:ro
       - certificates:/data
     networks:
       edge:
@@ -18,7 +18,8 @@ services:
     command: ["uvicorn", "kfarm.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1,172.30.45.2", "--no-access-log"]
     environment:
       KFARM_PRIVATE_STACK: "1"
-      PUBLIC_ORIGIN: "https://${KFARM_DOMAIN:?}"
+      PUBLIC_ORIGIN: "${KFARM_PROTOCOL:-https}://${KFARM_DOMAIN:?}"
+      KFARM_HTTP: "${KFARM_HTTP:-0}"
       CATALOG_ORIGIN: "https://kinescope.io"
       DATABASE_URL: "postgresql://kfarm:${DB_PASSWORD:?}@db/kfarm"
       AMQP_URL: "amqp://kfarm:${MQ_PASSWORD:?}@rabbit/"
@@ -28,7 +29,7 @@ services:
       KFARM_PUBLIC_ID_SCOPE: "${KFARM_PUBLIC_ID_SCOPE:-}"
       SSH_NETWORKS: "${SSH_NETWORKS:-}"
       KFARM_OPEN_REGISTRATION: "${KFARM_OPEN_REGISTRATION:-0}"
-      KFARM_AGENT_CA: /run/kfarm-trust/ca.crt
+      KFARM_AGENT_CA: "${KFARM_AGENT_CA-/run/kfarm-trust/ca.crt}"
     volumes:
       - ../trust:/run/kfarm-trust:ro
     networks: [edge, backend]
