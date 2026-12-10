@@ -11,6 +11,7 @@ domain=$2
 shift 2
 [[ $domain =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || exit 2
 [[ ${KFARM_SSH_NETWORKS:-} =~ ^[a-fA-F0-9:.,/]*$ ]] || exit 2
+[[ ${KFARM_PUBLIC_ID_SCOPE:-} =~ ^([0-9]+:[0-9]+)?$ ]] || exit 2
 for target in "$controller" "$@"; do
   [[ $target =~ ^[A-Za-z0-9][A-Za-z0-9_.@-]*$ ]] || exit 2
 done
@@ -34,7 +35,7 @@ docker_setup() {
 }
 docker_setup "$controller"
 stage "$controller"
-remote "$controller" bash -s -- "$domain" "${KFARM_SSH_NETWORKS:-}" <<'REMOTE'
+remote "$controller" bash -s -- "$domain" "${KFARM_SSH_NETWORKS:-}" "${KFARM_PUBLIC_ID_SCOPE:-}" <<'REMOTE'
 set -euo pipefail
 cd /opt/kfarm-deploy
 umask 077
@@ -44,6 +45,14 @@ if [[ ! -e .env ]]; then
    "$1" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$2" > .env
 fi
 grep -Fxq "KFARM_DOMAIN=$1" .env || { echo "Existing deployment uses a different domain" >&2; exit 1; }
+if [[ -n $2 ]]; then
+  sed -i '/^SSH_NETWORKS=/d' .env
+  printf 'SSH_NETWORKS=%s\n' "$2" >> .env
+fi
+if [[ -n $3 ]]; then
+  sed -i '/^KFARM_PUBLIC_HLS=/d; /^KFARM_PUBLIC_ID_SCOPE=/d' .env
+  printf 'KFARM_PUBLIC_HLS=1\nKFARM_PUBLIC_ID_SCOPE=%s\n' "$3" >> .env
+fi
 docker compose -p kfarm -f deploy/standalone.yaml --env-file .env up -d --build --wait --wait-timeout 180
 docker compose -p kfarm -f deploy/standalone.yaml --env-file .env exec -T caddy \
   cat /data/caddy/pki/authorities/local/root.crt > trust/ca.crt.new
