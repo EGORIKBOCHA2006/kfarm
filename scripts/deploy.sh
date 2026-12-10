@@ -90,7 +90,7 @@ data.update(public="https://"+sys.argv[2],catalog="https://kinescope.io",storage
 print(json.dumps(data))
 PY
   tar -C "$tmp" -czf - ca.crt agent.json |
-    remote "$agent" 'umask 077; tar -xzf - -C /opt/kfarm-deploy; chown 10001:10001 /opt/kfarm-deploy/agent.json; chmod 0644 /opt/kfarm-deploy/ca.crt; install -d -o 10001 -g 10001 -m 0750 /srv/kfarm'
+    remote "$agent" 'umask 077; tar -xzf - -C /opt/kfarm-deploy; chown 10001:10001 /opt/kfarm-deploy/agent.json; chmod 0600 /opt/kfarm-deploy/agent.json; chmod 0644 /opt/kfarm-deploy/ca.crt; install -d -o 10001 -g 10001 -m 0750 /srv/kfarm'
   remote "$agent" 'cd /opt/kfarm-deploy; docker compose -p kfarm-agent -f deploy/worker.yaml up -d --build'
 done
 printf 'KFARM URL: https://%s\n' "$domain"

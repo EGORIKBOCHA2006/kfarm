@@ -55,7 +55,7 @@ def provision(worker_id, data, host, agent_token):
                 "ansible_host": host, "ansible_user": data.ssh_user, "ansible_port": data.ssh_port,
                 "ansible_ssh_common_args": f"-o StrictHostKeyChecking=yes -o UserKnownHostsFile={host_file}"
                                            " -o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no"
-                                           " -o IdentitiesOnly=yes -o ConnectTimeout=10 -o ControlMaster=no",
+                                           " -o IdentitiesOnly=yes -o ConnectTimeout=10",
             }
             if data.auth == "key":
                 key = tmp / "ssh_key"
@@ -84,11 +84,14 @@ def provision(worker_id, data, host, agent_token):
                  "--extra-vars", "@" + str(tmp / "vars.json")],
                 cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, check=False,
                 env={"PATH": os.environ["PATH"], "HOME": str(tmp), "LANG": "C.UTF-8",
-                     "ANSIBLE_HOST_KEY_CHECKING": "True", "ANSIBLE_SSH_ARGS": "-F /dev/null -o ControlMaster=no",
+                     "ANSIBLE_HOST_KEY_CHECKING": "True",
+                     "ANSIBLE_SSH_ARGS": f"-F /dev/null -o ControlMaster=auto -o ControlPersist=15s -o ControlPath={tmp}/ssh-%C",
+                     "ANSIBLE_PIPELINING": "True",
                      "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "False"},
             )
             if rc.returncode:
-                status, code = "failed", "ansible_failed"
+                status = "failed"
+                code = "ssh_unreachable" if rc.returncode == 4 else "ansible_failed"
     except (OSError, ValueError, subprocess.TimeoutExpired):
         status, code = "failed", "ansible_unavailable"
     with connect() as db:
