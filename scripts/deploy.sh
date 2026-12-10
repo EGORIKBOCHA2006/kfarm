@@ -53,9 +53,9 @@ if [[ -n $3 ]]; then
   sed -i '/^KFARM_PUBLIC_HLS=/d; /^KFARM_PUBLIC_ID_SCOPE=/d' .env
   printf 'KFARM_PUBLIC_HLS=1\nKFARM_PUBLIC_ID_SCOPE=%s\n' "$3" >> .env
 fi
-docker compose -p kfarm -f deploy/standalone.yaml --env-file .env up -d --build --wait --wait-timeout 180
+docker compose -p kfarm -f deploy/standalone.yaml --env-file .env up -d --build --wait --wait-timeout 180 </dev/null
 docker compose -p kfarm -f deploy/standalone.yaml --env-file .env exec -T caddy \
-  cat /data/caddy/pki/authorities/local/root.crt > trust/ca.crt.new
+  cat /data/caddy/pki/authorities/local/root.crt </dev/null > trust/ca.crt.new
 chmod 0644 trust/ca.crt.new
 mv trust/ca.crt.new trust/ca.crt
 REMOTE
