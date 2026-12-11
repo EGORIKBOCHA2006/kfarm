@@ -4,7 +4,8 @@ import json
 import re
 from uuid import uuid4
 
-from .api import HASHER
+from .auth import HASHER
+from .config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from .db import connect, migrate
 from .domain import digest, storage_root, token
 
@@ -33,8 +34,8 @@ def main():
             if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,79}", name):
                 parser.error("Логин должен содержать 3–80 букв ASCII, цифр, точек, дефисов или подчёркиваний")
             password = getpass.getpass("Пароль аккаунта: ")
-            if not 14 <= len(password) <= 256:
-                parser.error("Длина пароля от 14 до 256 символов")
+            if not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
+                parser.error(f"Длина пароля от {MIN_PASSWORD_LENGTH} до {MAX_PASSWORD_LENGTH} символов")
             if args.update:
                 record = db.execute("UPDATE users SET password_hash=%s WHERE username=%s RETURNING id",
                                     [HASHER.hash(password), name]).fetchone()
@@ -45,7 +46,13 @@ def main():
                 db.execute("DELETE FROM sessions WHERE user_id=%s", [uid])
             else:
                 uid = uuid4()
-                db.execute("INSERT INTO users VALUES (%s,%s,%s)", [uid, name, HASHER.hash(password)])
+                created = db.execute(
+                    """INSERT INTO users(id, username, password_hash) VALUES (%s,%s,%s)
+                       ON CONFLICT (username) DO NOTHING RETURNING id""",
+                    [uid, name, HASHER.hash(password)],
+                ).fetchone()
+                if created is None:
+                    parser.error(f"Аккаунт {name} уже существует. Для смены пароля добавьте --update.")
                 db.execute("INSERT INTO user_roles VALUES (%s,%s)", [uid, args.role])
         elif args.command == "enroll":
             owner = db.execute("SELECT id FROM users WHERE username=%s", [args.owner.lower()]).fetchone()

@@ -28,7 +28,7 @@ def launch(bundle, args, **env):
 
 
 def launch_api(bundle, spec, port, **env):
-    return launch(bundle, ["uvicorn", spec, "--host", "127.0.0.1", "--port", str(port),
+    return launch(bundle, ["uvicorn", "--app-dir", str(Path(__file__).parent / "fixtures"), spec, "--host", "127.0.0.1", "--port", str(port),
                            "--no-access-log"], **env)
 
 
@@ -94,7 +94,7 @@ def rig(tmp_path):
 
 def test_running_agents_faults_and_resume(rig):
     root, (public, catalog, api_port, mock_port), node, serve = rig
-    serve("kfarm.mock:app", mock_port, MOCK_DELAY="0.10")
+    serve("mock_catalog:app", mock_port, MOCK_DELAY="0.10")
     coordinator = serve("kfarm.api:app", api_port)
     eventually(lambda: healthy(public))
     eventually(lambda: healthy(catalog))
@@ -103,15 +103,19 @@ def test_running_agents_faults_and_resume(rig):
     with httpx.Client(base_url=public, timeout=10, trust_env=False) as client:
         auth = headers(client.post("/api/login", json={"username": username, "password": password}).json()["token"])
         ids = [wid for wid, _ in agents]
-        first = node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(agents[0][1]))
+        first = node(["kfarm.worker"], KFARM_AGENT_CONFIG=str(agents[0][1]))
         eventually(lambda: sum(x["online"] for x in client.get("/api/workers", headers=auth).json() if x["id"] in ids) == 1)
         jid = create(client, auth, ids, "[1,75]", block_size=8, retries=4, timeout=6)
         eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["active_threads"] > 0)
-        first_completed = eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["checked"] > 0)
-        assert first_completed
+        # Let the first rate-limit response reach PostgreSQL before killing the process.
+        eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["http_statuses"].get("429", 0))
+        eventually(lambda: any(
+            item["kind"] == "scan"
+            for item in client.get(f"/api/workers/{ids[0]}", headers=auth).json()["active"]
+        ))
         stop(first, force=True)
         for _, config in agents[1:]:
-            node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(config))
+            node(["kfarm.worker"], KFARM_AGENT_CONFIG=str(config))
         before = client.get(f"/api/jobs/{jid}", headers=auth).json()["checked"]
         assert before > 0
         stop(coordinator, force=True)
@@ -124,7 +128,7 @@ def test_running_agents_faults_and_resume(rig):
             expired = {row["block_id"] for row in rows if row["code"] == "lease_expired"}
             return any(row["operation"] == "lease" and row["block_id"] in expired and row["worker_id"] != ids[0] for row in rows)
         eventually(failed_over, seconds=35)
-        node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(agents[0][1]))
+        node(["kfarm.worker"], KFARM_AGENT_CONFIG=str(agents[0][1]))
         eventually(lambda: {x["id"] for x in client.get("/api/workers", headers=auth).json() if x["online"]} >= set(ids))
         eventually(lambda: client.get(f"/api/jobs/{jid}", headers=auth).json()["state"] == "completed", seconds=90)
         job = client.get(f"/api/jobs/{jid}", headers=auth).json()
@@ -149,13 +153,13 @@ def test_running_agents_faults_and_resume(rig):
 
 def test_at_least_100_simultaneous_catalog_requests(rig):
     root, (public, catalog, api_port, mock_port), node, serve = rig
-    serve("kfarm.mock:app", mock_port, MOCK_DELAY="19")
+    serve("mock_catalog:app", mock_port, MOCK_DELAY="19")
     serve("kfarm.api:app", api_port, GLOBAL_RPS="500")
     eventually(lambda: healthy(public))
     owner, username, password = user()
     agents = [add_agent(owner, root, x, 40, public, catalog) for x in range(1, 4)]
     for _, config in agents:
-        node(["kfarm.agent"], KFARM_AGENT_CONFIG=str(config))
+        node(["kfarm.worker"], KFARM_AGENT_CONFIG=str(config))
     with httpx.Client(base_url=public, timeout=15, trust_env=False) as client:
         auth = headers(client.post("/api/login", json={"username": username, "password": password}).json()["token"])
         eventually(lambda: {x["id"] for x in client.get("/api/workers", headers=auth).json() if x["online"]} >= {wid for wid, _ in agents})

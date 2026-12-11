@@ -2,6 +2,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import PurePosixPath
 from random import uniform
@@ -57,6 +58,17 @@ def storage_root(path):
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/|$)){2,}", path):
         raise ValueError("Укажите отдельный абсолютный каталог, например /srv/kfarm")
     return str(PurePosixPath(path))
+
+
+def retry_after(value):
+    try:
+        try:
+            seconds = int(value)
+        except ValueError:
+            seconds = int((parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()) + 1
+        return min(2147483647, max(0, seconds))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def retry_delay(attempt, retry_after=0):

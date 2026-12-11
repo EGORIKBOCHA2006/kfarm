@@ -1,0 +1,7 @@
+name: kfarm-coordinator
+
+include:
+  - path:
+      - standalone.yaml
+      - kinescope.yaml
+    env_file: ../.env.example

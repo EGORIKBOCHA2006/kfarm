@@ -1,0 +1,28 @@
+name: kfarm-tests
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: kfarm
+      POSTGRES_DB: kfarm
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set a test DB_PASSWORD}"
+    ports:
+      - "127.0.0.1:${KFARM_TEST_DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U kfarm -d kfarm -v ON_ERROR_STOP=1 -Atc 'SELECT 1'"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  rabbit:
+    image: rabbitmq:4.3
+    environment:
+      RABBITMQ_DEFAULT_USER: kfarm
+      RABBITMQ_DEFAULT_PASS: "${MQ_PASSWORD:?Set a test MQ_PASSWORD}"
+    ports:
+      - "127.0.0.1:${KFARM_TEST_MQ_PORT:-5672}:5672"
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 5s
+      timeout: 4s
+      retries: 15

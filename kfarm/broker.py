@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from time import monotonic
 from urllib.parse import unquote, urlsplit
 
 import amqp
@@ -9,6 +10,12 @@ from .db import connect
 
 QUEUE = os.getenv("KFARM_QUEUE", "kfarm.tickets.v1")
 LOG = logging.getLogger("kfarm")
+_last_success = None
+
+
+def available():
+    last_success = _last_success
+    return last_success is not None and monotonic() - last_success < 15
 
 
 def open_broker():
@@ -60,6 +67,7 @@ def publish_and_receive(channel):
 
 
 def loop(stop):
+    global _last_success
     while not stop.is_set():
         connection = None
         try:
@@ -69,11 +77,14 @@ def loop(stop):
             while not stop.is_set():
                 publish_and_receive(channel)
                 connection.heartbeat_tick()
+                _last_success = monotonic()
                 stop.wait(0.35)
         except Exception as error:
+            _last_success = None
             LOG.warning("broker_unavailable %s", type(error).__name__)
             stop.wait(2)
         finally:
+            _last_success = None
             if connection:
                 try:
                     connection.close()

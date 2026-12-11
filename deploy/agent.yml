@@ -122,7 +122,7 @@
           WorkingDirectory=/opt/kfarm
           Environment=KFARM_AGENT_CONFIG=/etc/kfarm/agent.json
           Environment=PYTHONDONTWRITEBYTECODE=1
-          ExecStart=/opt/kfarm/venv/bin/python -m kfarm.agent
+          ExecStart=/opt/kfarm/venv/bin/python -m kfarm.worker
           Restart=on-failure
           RestartSec=3
           UMask=0027

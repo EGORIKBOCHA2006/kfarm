@@ -10,9 +10,10 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from kfarm.agent import Agent, response_error
+from kfarm.worker.runtime import Agent
+from kfarm.worker.transfer import response_error
 from kfarm.domain import file_path
-from kfarm.hls import HLSDownload, HLSError, parse_range
+from kfarm.worker.downloads.hls import HLSDownload, HLSError, parse_range
 from kfarm.kinescope import Kinescope
 
 from test_kinescope import VIDEO, PROJECT, fixture, mock_provider
@@ -72,7 +73,7 @@ def test_hls_mp4_from_validated_ranges(tmp_path):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         pytest.skip("requires ffmpeg")
-    sample = Path(__file__).parent.parent / "kfarm" / "sample.mp4"
+    sample = Path(__file__).parent / "fixtures" / "sample.mp4"
     source = tmp_path / "source.m3u8"
     subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-i", str(sample), "-c", "copy", "-f", "hls",
                     "-hls_segment_type", "fmp4", "-hls_flags", "single_file", "-hls_time", "1",

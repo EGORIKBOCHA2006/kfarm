@@ -12,7 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 import m3u8
 
-from .domain import hls_resource_url
+from ...domain import hls_resource_url
 
 MIB = 1024**2
 MAX_SOURCE = 8 * 1024 * MIB

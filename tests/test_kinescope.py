@@ -6,9 +6,10 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from kfarm.agent import Agent
+from kfarm.worker.runtime import Agent
 from kfarm.domain import file_path, media_url
 from kfarm.kinescope import Kinescope
+from kfarm.public_kinescope import PublicKinescope
 
 VIDEO = str(uuid4())
 PROJECT = str(uuid4())
@@ -16,6 +17,32 @@ ASSET = str(uuid4())
 BODY = b"authorized synthetic fixture"
 MD5 = md5(BODY, usedforsecurity=False).hexdigest()
 LINK = "https://s3.kinescope.io/example/original.mp4?signature=synthetic-fixture"
+
+
+def test_public_metadata_is_shared_but_owned_hls_is_not():
+    playlist = f"https://kinescope.io/{VIDEO}/master.m3u8"
+    metadata = {
+        "@type": "VideoObject",
+        "name": "Example",
+        "embedUrl": f"https://kinescope.io/embed/{VIDEO}",
+        "contentUrl": playlist,
+    }
+    html = f'<script type="application/ld+json">{json.dumps(metadata)}</script>'
+    provider = PublicKinescope("admin", "7:7", allow_public_hls=True)
+    provider.client.close()
+    transport = httpx.MockTransport(lambda _: httpx.Response(
+        200, stream=httpx.ByteStream(html.encode()), headers={"Content-Type": "text/html"},
+    ))
+    with httpx.Client(transport=transport) as provider.client:
+        assert provider.allows_account("operator")
+        report, link = provider.inspect(7, 5, account="operator")
+        assert report["status"] == "found"
+        assert report["metadata"]["download_allowed"] is False
+        assert link is None
+
+        report, link = provider.inspect(7, 5, account="admin")
+        assert report["metadata"]["download_allowed"] is True
+        assert link == playlist
 
 
 def source(tmp_path):

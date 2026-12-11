@@ -1,5 +1,47 @@
 # Архитектура
 
+## Карта исходников
+
+| Код | Ответственность |
+| --- | --- |
+| `kfarm/api.py` | Сборка приложения FastAPI, проверки HTTP, запуск планировщика и брокера. |
+| `kfarm/routes/accounts.py`, `kfarm/auth.py` | Аккаунты, сессии, роли и проверка доступа к объектам. |
+| `kfarm/routes/jobs.py`, `kfarm/routes/catalog.py` | Задания, результаты, каталог и ручные операции с загрузками. |
+| `kfarm/routes/workers.py`, `kfarm/routes/agents.py` | Управление парком из кабинета и протокол связи агента с координатором. |
+| `kfarm/scheduler.py`, `kfarm/broker.py`, `kfarm/db.py` | Выдача и повтор аренды, доставка событий, доступ к PostgreSQL и миграции. |
+| `kfarm/worker/` | Отдельный процесс агента. Запускается командой `python -m kfarm.worker`. |
+| `kfarm/frontend/` | Страница кабинета и файлы, которые загружает браузер. |
+
+```text
+kfarm/
+├── api.py
+├── routes/                         # HTTP API координатора
+├── worker/
+│   ├── __main__.py                   # запуск по локальной конфигурации
+│   ├── runtime.py                    # связь с координатором и цикл аренды
+│   ├── metrics.py                    # ресурсы и ограничения cgroup
+│   ├── transfer.py                   # ошибки источника и отмена
+│   ├── tasks/
+│   │   └── scan.py                   # проверка записи каталога
+│   └── downloads/
+│       ├── task.py                   # скачивание по аренде и отчёт о результате
+│       ├── hls.py                    # сегменты и сборка через FFmpeg
+│       └── storage.py                # запись, хеширование и проверка файла
+└── frontend/
+    ├── index.html
+    └── assets/
+        ├── app.js                    # вход, навигация и обновление страницы
+        ├── style.css
+        ├── shared/
+        │   └── ui.js                 # общие элементы и форматирование
+        └── views/
+            ├── jobs.js
+            ├── workers.js
+            └── catalog.js
+```
+
+Контейнер воркера и служба systemd запускают `kfarm.worker`. Кабинет получает HTML на `/` и ресурсы по `/static/`. Маршруты HTTP регистрируются в `kfarm/api.py`, а обработчики используют общие проверки доступа из `kfarm/auth.py`.
+
 ```mermaid
 flowchart LR
     B[Личный кабинет] -->|HTTPS и bearer-токен| C[Координатор FastAPI]

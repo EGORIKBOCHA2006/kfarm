@@ -1,0 +1,21 @@
+services:
+  demo-worker:
+    profiles: [demo]
+    image: "${KFARM_IMAGE:-kfarm-remote:local}"
+    user: "${DEMO_UID:-1000}:${DEMO_GID:-1000}"
+    command: ["python", "-m", "kfarm.worker"]
+    environment:
+      KFARM_AGENT_CONFIG: /run/kfarm-agent.json
+    networks: [edge]
+    volumes:
+      - type: bind
+        source: "${DEMO_CONFIG:-./.secrets/demo/demo-worker-1.json}"
+        target: /run/kfarm-agent.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${DEMO_STORAGE:-./.secrets/demo/demo-worker-1}"
+        target: /srv/kfarm
+        bind:
+          create_host_path: false

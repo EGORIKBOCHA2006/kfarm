@@ -8,6 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .db import connect, event
+from urllib.parse import urlsplit
+
+from .config import ssh_networks, worker_endpoint
 from .domain import origin
 
 DEPLOY = Path(__file__).parent.parent / "deploy"
@@ -17,8 +20,7 @@ def validate(data):
     host = ipaddress.ip_address(data.host)
     if isinstance(host, ipaddress.IPv6Address) and host.ipv4_mapped:
         host = host.ipv4_mapped
-    networks = [ipaddress.ip_network(entry.strip()) for entry in os.getenv("SSH_NETWORKS", "").split(",")
-                if entry.strip()]
+    networks = ssh_networks()
     if host.is_loopback or host.is_link_local or host.is_multicast or host.is_unspecified:
         raise ValueError("IP запрещён политикой SSH")
     if not any(host in network for network in networks):
@@ -39,7 +41,11 @@ def validate(data):
         raise ValueError("Требуется поддерживаемый приватный ключ SSH")
     if data.auth == "password" and (len(data.credential) > 1024 or any(c in data.credential for c in "\0\r\n")):
         raise ValueError("Недопустимый формат SSH-пароля")
-    origin(os.environ["PUBLIC_ORIGIN"], allow_http=os.getenv("KFARM_HTTP") == "1")
+    public = origin(os.environ["PUBLIC_ORIGIN"], allow_http=os.getenv("KFARM_HTTP") == "1")
+    if not worker_endpoint(public):
+        raise ValueError("Укажите адрес координатора, доступный удалённым ВМ")
+    if str(host) == urlsplit(public).hostname:
+        raise ValueError("Агент должен быть на отдельной ВМ")
     return str(host)
 
 

@@ -3,7 +3,10 @@ services:
     image: caddy:2
     environment:
       KFARM_DOMAIN: "${KFARM_DOMAIN:?}"
-    ports: ["${KFARM_PORT:-443}:${KFARM_PORT:-443}"]
+    ports:
+      - target: ${KFARM_LISTEN_PORT:-${KFARM_PORT:-443}}
+        published: "${KFARM_PORT:-443}"
+        host_ip: "${KFARM_BIND:-0.0.0.0}"
     volumes:
       - ./${KFARM_CADDYFILE:-Caddyfile.standalone}:/etc/caddy/Caddyfile:ro
       - certificates:/data
@@ -18,11 +21,12 @@ services:
     command: ["uvicorn", "kfarm.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1,172.30.45.2", "--no-access-log"]
     environment:
       KFARM_PRIVATE_STACK: "1"
-      PUBLIC_ORIGIN: "${KFARM_PROTOCOL:-https}://${KFARM_DOMAIN:?}"
+      PUBLIC_ORIGIN: "${KFARM_PUBLIC_ORIGIN:-${KFARM_PROTOCOL:-https}://${KFARM_DOMAIN:?}}"
       KFARM_HTTP: "${KFARM_HTTP:-0}"
       CATALOG_ORIGIN: "https://kinescope.io"
       DATABASE_URL: "postgresql://kfarm:${DB_PASSWORD:?}@db/kfarm"
       AMQP_URL: "amqp://kfarm:${MQ_PASSWORD:?}@rabbit/"
+      GLOBAL_RPS: "${GLOBAL_RPS:-25}"
       KINESCOPE_OWNER: "${KFARM_ADMIN:-admin}"
       KFARM_PUBLIC_NUMERIC: "1"
       KFARM_PUBLIC_HLS: "${KFARM_PUBLIC_HLS:-0}"
@@ -53,7 +57,7 @@ services:
     volumes: [postgres:/var/lib/postgresql/data]
     networks: [backend]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "kfarm"]
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U kfarm -d kfarm -v ON_ERROR_STOP=1 -Atc 'SELECT 1'"]
       interval: 5s
       timeout: 4s
       retries: 12

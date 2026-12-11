@@ -9,8 +9,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 
-from .agent import retry_after
-from .domain import MAX_ID, MIMES, hls_resource_url, media_url
+from .domain import MAX_ID, MIMES, hls_resource_url, media_url, retry_after
 
 API = "https://api.kinescope.io"
 
@@ -49,7 +48,12 @@ class Kinescope:
     def contains(self, video):
         return video in self.ids
 
-    def inspect(self, video, timeout):
+    def allows_account(self, username):
+        return username == self.owner
+
+    def inspect(self, video, timeout, *, account=None):
+        if account is not None and not self.allows_account(account):
+            return {"status": "forbidden"}, None
         expected = self.ids.get(video)
         if not expected:
             return {"status": "not_found"}, None

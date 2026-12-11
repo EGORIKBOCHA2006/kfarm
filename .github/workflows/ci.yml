@@ -52,4 +52,7 @@ jobs:
       - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - run: python -m pytest -q -s
       - run: ansible-playbook -i 'target,' deploy/agent.yml --syntax-check
-      - run: node --check kfarm/static/app.js
+      - run: |
+          while IFS= read -r -d '' file; do
+            node --input-type=module --check < "$file"
+          done < <(find kfarm/frontend/assets -name '*.js' -print0)

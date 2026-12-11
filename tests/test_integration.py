@@ -351,3 +351,33 @@ def test_operator_ssh_enrollment_and_admin_owner_cards(monkeypatch):
             assert [row["id"] for row in workers] == [worker_id]
             videos = manager.get("/api/videos", headers=auth_admin, params=scope).json()
             assert [row["data"]["title"] for row in videos] == [title]
+
+
+def test_public_kinescope_jobs_work_for_operator_without_catalog_fallback(monkeypatch):
+    monkeypatch.delenv("KFARM_LAB", raising=False)
+    monkeypatch.setenv("KFARM_PRIVATE_STACK", "1")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://coordinator.example")
+    monkeypatch.setenv("CATALOG_ORIGIN", "https://kinescope.io")
+    monkeypatch.setenv("KINESCOPE_OWNER", "admin")
+    monkeypatch.setenv("KFARM_PUBLIC_NUMERIC", "1")
+    migrate()
+    account = user("operator")
+    server, _ = worker(account[0], "Remote")
+    payload = {"name": "Реальный каталог", "range": "[7,7]", "worker_ids": [server], "mode": "scan"}
+
+    with TestClient(app, base_url="https://coordinator.example", client=("source-check", 55050)) as client:
+        _, auth = login(client, account, "source-check")
+        status = client.get("/api/status", headers=auth).json()
+        assert status["database"] is True
+        assert status["kinescope"] == "public"
+        response = client.post("/api/jobs", headers=auth, json=payload)
+        assert response.status_code == 201
+        job = client.get(f"/api/jobs/{response.json()['id']}", headers=auth).json()
+        assert job["source"] == "kinescope"
+
+    monkeypatch.delenv("KINESCOPE_OWNER")
+    with TestClient(app, base_url="https://coordinator.example", client=("no-source", 55051)) as client:
+        _, auth = login(client, account, "no-source")
+        assert client.get("/api/status", headers=auth).json()["kinescope"] is None
+        response = client.post("/api/jobs", headers=auth, json=payload)
+        assert response.status_code == 409

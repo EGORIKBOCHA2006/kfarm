@@ -1,6 +1,8 @@
 services:
   connector:
     environment:
+      KFARM_PUBLIC_NUMERIC: "0"
+      KFARM_PUBLIC_ID_SCOPE: ""
       KINESCOPE_OWNER: "${KINESCOPE_OWNER:?Set the KFARM account username}"
       KINESCOPE_PROJECT: "${KINESCOPE_PROJECT:?Set the authorized Kinescope project UUID}"
       KINESCOPE_TOKEN_FILE: /run/kfarm-kinescope/token

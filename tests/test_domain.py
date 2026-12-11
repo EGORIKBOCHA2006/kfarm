@@ -5,9 +5,12 @@ from threading import Event
 import httpx
 import pytest
 
-from kfarm.agent import Agent, TransferError, retry_after, safe_directory
-from kfarm.domain import MAX_ID, TRANSITIONS, block_end, parse_range, progress, relative_file, storage_root
+from kfarm.domain import MAX_ID, TRANSITIONS, block_end, parse_range, progress, relative_file, retry_after, storage_root
 from kfarm.provision import validate
+from kfarm.worker.downloads import task
+from kfarm.worker.downloads.storage import safe_directory
+from kfarm.worker.runtime import Agent
+from kfarm.worker.transfer import TransferError
 
 
 @pytest.mark.parametrize(("value", "expected"), [
@@ -63,7 +66,6 @@ def test_ssh_scope(host, monkeypatch):
 @pytest.mark.parametrize("resume", [True, False])
 def test_transfer_resume_or_restart(tmp_path, monkeypatch, resume):
     from hashlib import sha256
-    from kfarm import agent
 
     body = b"synthetic authorized file"
     path = tmp_path / "video.mp4.part"
@@ -76,10 +78,6 @@ def test_transfer_resume_or_restart(tmp_path, monkeypatch, resume):
             "Content-Type": "video/mp4", **({"Content-Range": f"bytes 5-{len(body)-1}/{len(body)}"} if resume else {})
         })
 
-    node = object.__new__(Agent)
-    node.source = httpx.Client(base_url="https://catalog.invalid", transport=httpx.MockTransport(serve))
-    node.min_ram = node.min_disk = 0
-    node.permit = lambda *_: None
     work = {"video_id": 1, "timeout": 1, "metadata": {"size": len(body), "bytes": len(body),
                                                    "mime": "video/mp4", "sha256": sha256(body).hexdigest()}}
     from httpx import ByteStream
@@ -88,34 +86,38 @@ def test_transfer_resume_or_restart(tmp_path, monkeypatch, resume):
         original = serve(request)
         return httpx.Response(original.status_code, headers=original.headers, stream=ByteStream(original.content))
 
-    node.source.close()
+    min_ram = 0
     with httpx.Client(base_url="https://catalog.invalid", transport=httpx.MockTransport(stream_mode)) as source:
-        node.source = source
-        node.transfer(work, {}, Event(), path)
+        download = task.DownloadTask(
+            source=source, root=tmp_path, limits=lambda: (0, min_ram), work=work, cancel=Event(),
+            permit=lambda: None, get_link=lambda: None, report=lambda *_: None,
+        )
+        download.transfer_file(path)
         assert path.read_bytes() == body
         assert requests[0].headers["range"] == "bytes=5-"
-        monkeypatch.setattr(agent, "ram_available", lambda: 0)
-        node.min_ram = 1
+        monkeypatch.setattr(task, "ram_available", lambda: 0)
+        min_ram = 1
         path.write_bytes(body[:5])
         with pytest.raises(TransferError) as error:
-            node.transfer(work, {}, Event(), path)
+            download.transfer_file(path)
         assert error.value.status == "memory"
         assert path.read_bytes() == body[:5]
 
 
-def test_corrupt_partial_is_removed_and_retried(tmp_path):
+def test_corrupt_partial_is_removed_and_retried(tmp_path, monkeypatch):
     from hashlib import sha256
 
     node = object.__new__(Agent)
     node.root = tmp_path
+    node.source = None
     node.prefix = "/api/workers/test"
     reports = []
 
-    def damaged_transfer(_work, _lease, _cancel, part):
+    def damaged_transfer(_task, part):
         part.write_bytes(b"damaged")
         return 206
 
-    node.transfer = damaged_transfer
+    monkeypatch.setattr(task.DownloadTask, "transfer_file", damaged_transfer)
     node.send = lambda path, report, _cancel: reports.append((path, report))
     work = {"video_id": 41, "metadata": {"mime": "video/mp4", "bytes": 7, "sha256": sha256(b"correct").hexdigest()}}
     lease = {"ticket_id": "test", "epoch": 1}

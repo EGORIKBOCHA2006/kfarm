@@ -7,8 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 
-from .agent import retry_after
-from .domain import MAX_ID, hls_resource_url
+from .domain import MAX_ID, hls_resource_url, retry_after
 
 ORIGIN = "https://kinescope.io"
 
@@ -57,7 +56,10 @@ class PublicKinescope:
     def contains(self, video):
         return 0 <= video <= MAX_ID
 
-    def inspect(self, video, timeout):
+    def allows_account(self, username):
+        return bool(username)
+
+    def inspect(self, video, timeout, *, account=None):
         if not self.contains(video):
             return {"status": "skipped"}, None
         original = f"{ORIGIN}/{video}"
@@ -100,7 +102,7 @@ class PublicKinescope:
                         key = str(UUID(match[1]))
                         metadata["provider_video_id"] = key
                         links = list(page.downloads)
-                        if video in self.hls_scope and isinstance(item.get("contentUrl"), str):
+                        if account == self.owner and video in self.hls_scope and isinstance(item.get("contentUrl"), str):
                             links.append(item["contentUrl"])
                         for href in links:
                             link = hls_resource_url(urljoin(url, href))

@@ -60,3 +60,12 @@ def event(db, operation, result, job=None, worker=None, block=None, external_id=
 def audit(db, user, operation, result="ok", job=None, worker=None):
     db.execute("INSERT INTO audit_log(user_id,job_id,worker_id,operation,result) VALUES (%s,%s,%s,%s,%s)",
                [user, job, worker, operation, result])
+
+
+def update_fields(db, table, identity, changes):
+    from psycopg import sql
+
+    if changes:
+        assignments = sql.SQL(",").join(sql.SQL("{}=%s").format(sql.Identifier(key)) for key in changes)
+        db.execute(sql.SQL("UPDATE {} SET {} WHERE id=%s").format(sql.Identifier(table), assignments),
+                   [*changes.values(), identity])

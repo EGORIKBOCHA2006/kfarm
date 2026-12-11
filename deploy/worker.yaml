@@ -3,7 +3,7 @@ services:
     image: "${KFARM_IMAGE:-kfarm-remote:local}"
     build:
       context: ..
-    command: ["python", "-m", "kfarm.agent"]
+    command: ["python", "-m", "kfarm.worker"]
     environment:
       KFARM_AGENT_CONFIG: /run/kfarm-agent.json
     volumes:

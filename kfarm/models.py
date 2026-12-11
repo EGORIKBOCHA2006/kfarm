@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .config import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from .domain import MAX_ID, MIMES
 
 ID = Annotated[int, Field(ge=0, le=MAX_ID)]
@@ -17,12 +18,12 @@ class Input(BaseModel):
 
 class Login(Input):
     username: Short
-    password: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class Registration(Input):
     username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-    password: str = Field(min_length=12, max_length=256)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
 
 class Job(Input):
